@@ -1015,7 +1015,7 @@ static void cui__diff_side_fill(cui_ctx *ui, const cui__diff *D, int side, int l
     if (l->mark & CUI__DL_EOL_TAG) out->tag = l->eol == 2 ? "CRLF" : l->eol == 1 ? "LF" : "No newline at end of file";
     /* syntax */
     if (lang && o > 0) {
-        bool block = D->inblock[side] && D->inblock[side][line];
+        uint8_t block = D->inblock[side] ? D->inblock[side][line] : 0;
         cui__tok tk[256];
         int nt = cui__tokenize_lang(lang, dst, o, &block, tk, 256);
         cui__tok *keep = cui__frame_alloc(ui, sizeof *keep * (size_t)(nt > 0 ? nt : 1));
@@ -1025,7 +1025,7 @@ static void cui__diff_side_fill(cui_ctx *ui, const cui__diff *D, int side, int l
     }
 }
 
-/* which lines start inside a block comment, for the language */
+/* the tokenizer state each line starts in (block comment, long string), for the language */
 static void cui__diff_lang(cui_ctx *ui, cui__diff *D, const char *lang) {
     uint32_t h = lang ? cui__df_hash(lang, (int)strlen(lang), 2166136261u) : 0;
     if (D->lang_ready && D->lang_hash == h) return;
@@ -1036,7 +1036,7 @@ static void cui__diff_lang(cui_ctx *ui, cui__diff *D, const char *lang) {
     for (int s = 0; s < 2; s++) {
         if (!D->inblock[s]) D->inblock[s] = cui__df_alloc(D->A, (size_t)D->n[s]);
         if (!D->inblock[s]) return;
-        bool block = false;
+        uint8_t block = 0;
         for (int i = 0; i < D->n[s]; i++) {
             D->inblock[s][i] = block;
             const cui__dline *l = &D->lines[s][i];

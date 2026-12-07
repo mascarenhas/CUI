@@ -12577,6 +12577,55 @@ static void test_sql_colors(void) {
     CHECK(!code_has("c", "IF x", kw));                          /* C keeps its case */
 }
 
+/* ---- syntax colors: Lua and Titan ---- */
+typedef struct { const char *src, *lang; char buf[256]; } luac_ctx;
+static void build_lua_editor(cui_ctx *ui, void *u) {
+    luac_ctx *c = u;
+    cui_column(ui, .pad = 10) { cui_code_editor(ui, "ed", c->buf, sizeof c->buf, .lang = c->lang, .height = 200); }
+}
+static void build_lua_diff(cui_ctx *ui, void *u) {
+    luac_ctx *c = u;
+    cui_column(ui, .pad = 10) { cui_diff_view(ui, "dv", "", c->src, .language = c->lang, .no_fold = true); }
+}
+/** Does this source draw anything in the color, in the code editor (diff = false) or the diff viewer? */
+static bool editor_has(bool diff, const char *lang, const char *src, cui_color want) {
+    cui_ctx *ui = new_ctx();
+    luac_ctx c = { src, lang, { 0 } };
+    snprintf(c.buf, sizeof c.buf, "%s", src);
+    run(ui, diff ? build_lua_diff : build_lua_editor, &c, 2);
+    bool r = has_color(ui, want);
+    cui_destroy(ui);
+    return r;
+}
+/** Lua and Titan keywords and types, -- comments, and long comments and strings that run across lines
+ * and close only at a bracket of the same level, in the code block, the editor and the diff viewer. */
+static void test_lua_titan_colors(void) {
+    printf("syntax colors: Lua and Titan\n");
+    cui_color kw = cui_oklch(0.52f, 0.20f, 305, 1), ty = cui_oklch(0.52f, 0.11f, 200, 1), cn = cui_oklch(0.58f, 0.16f, 50, 1);
+    CHECK(code_has("titan", "local x", kw));
+    CHECK(code_has("titan", "record Point", kw));
+    CHECK(code_has("titan", "x = y finally", kw));               /* all of Titan's reserved words */
+    CHECK(!code_has("lua", "record x", kw));                     /* not a Lua keyword */
+    CHECK(code_has("lua", "local function f()", kw));
+    CHECK(code_has("lua", "global x", kw));                      /* Lua 5.5 */
+    CHECK(code_has("titan", "x: integer", ty));
+    CHECK(code_has("lua", "x = nil", cn));
+    CHECK(!code_has("titan", "-- local x", kw));                 /* a line comment */
+    CHECK(!code_has("titan", "--[[ a\nlocal ]] x", kw));        /* a long comment across lines */
+    CHECK(code_has("titan", "--[[ a ]] local", kw));
+    CHECK(!code_has("lua", "s = [[local]]", kw));                /* a long string */
+    CHECK(!code_has("titan", "--[==[ a\nlocal ]] b\n]==] x", kw));   /* ]] does not close a level 2 comment */
+    CHECK(code_has("titan", "--[==[ a\nlocal ]] b\n]==] local", kw)); /* ]==] does, and code follows */
+    CHECK(!code_has("lua", "s = [=[\nlocal ]]\n]=] x", kw));
+    CHECK(code_has("lua", "s = [=[\nx\n]=] if", kw));
+    CHECK(!code_has("text", "local x", kw));
+    for (int diff = 0; diff < 2; diff++) {                        /* the editor and the diff viewer carry the state too */
+        CHECK(!editor_has(diff, "titan", "--[==[ a\nlocal ]] b\n]==] x", kw));
+        CHECK(editor_has(diff, "titan", "--[==[ a\nlocal ]] b\n]==] local", kw));
+        CHECK(!editor_has(diff, "lua", "s = [=[\nlocal ]]\n]=] x", kw));
+    }
+}
+
 /* ---- calendar: months and years ---- */
 /* the draw without texture coordinates, which depend on the order glyphs entered the atlas */
 static uint64_t shape_hash(cui_ctx *ui) {
@@ -14224,6 +14273,7 @@ int main(void) {
     test_date_math();
     test_strings();
     test_sql_colors();
+    test_lua_titan_colors();
     test_calendar_years();
     test_date_picker_reopens_on_days();
     test_pickers();

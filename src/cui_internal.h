@@ -922,17 +922,24 @@ typedef struct {
     bool block_comments, hash_preproc, backtick, no_caps_types, plain;
     bool fold_case;                    /* keywords, types and constants match in any case (SQL) */
     const char *const *consts;         /* more words colored as constants, or NULL */
+    bool lua_comments;                 /* Lua and Titan: -- comments, --[[ ]] comments and [[ ]] strings, any level */
 } cui__lang;
 typedef struct { int start, len; uint8_t kind; } cui__tok;
 #define CUI__TK_COUNT 10   /* token kinds; colors from cui__syntax_colors */
+/* What a line ends inside, carried to the next line by the tokenizer: 0 nothing, 1 a C block
+ * comment, 2 + 2*level a Lua/Titan long comment, 3 + 2*level a long string. The level (the
+ * number of '=' in the brackets) is kept up to CUI__LONG_LEVEL_MAX: a longer bracket that runs
+ * across lines is closed by one with that many '='. */
+#define CUI__LONG_LEVEL_MAX 62
 cui__lang cui__lang_for(const char *lang);
-/* Tokenize one line. *in_block carries an open block comment between lines. */
-int cui__tokenize(const cui__lang *L, bool json, const char *s, int n, bool *in_block, cui__tok *out, int cap);
+/* Tokenize one line. *state carries an open block comment or long string between lines;
+ * out may be NULL with cap 0 to only follow the state. */
+int cui__tokenize(const cui__lang *L, bool json, const char *s, int n, uint8_t *state, cui__tok *out, int cap);
 /* The same, by language name as the code block takes it ("c", "py", "json"...). */
-int cui__tokenize_lang(const char *lang, const char *s, int n, bool *in_block, cui__tok *out, int cap);
+int cui__tokenize_lang(const char *lang, const char *s, int n, uint8_t *state, cui__tok *out, int cap);
 void cui__syntax_colors(cui_ctx *ui, cui_color *c);   /* CUI__TK_COUNT colors, by token kind */
 /* One line of code in the mono font at (x, y), highlighted when lang is set, stopping past
- * max_x; *in_block carries a block comment to the next line. Returns the x after it. */
-float cui__draw_code_line(cui_ctx *ui, const char *lang, const char *s, int n, bool *in_block, float x, float y, float size, const cui_color *colors, float max_x);
+ * max_x; *state carries a block comment or long string to the next line. Returns the x after it. */
+float cui__draw_code_line(cui_ctx *ui, const char *lang, const char *s, int n, uint8_t *state, float x, float y, float size, const cui_color *colors, float max_x);
 
 #endif /* CUI_INTERNAL_H */

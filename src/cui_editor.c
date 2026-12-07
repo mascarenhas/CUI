@@ -286,9 +286,32 @@ static void cui__ed_indent(cui__ed *E, bool out) {
     e->anchor = map[1];
 }
 
+/* Lua and Titan: whether the line s[a, k) opens a block, so the next line goes a level deeper:
+ * it ends in then, do, else, repeat or catch, is a function header (ends in ')' after the word
+ * function), or starts a record, union or interface. */
+static bool cui__ed_opens_block(const char *s, int a, int k) {
+    while (a < k && (s[a] == ' ' || s[a] == '\t')) a++;
+    if (a >= k) return false;
+    int w = k;
+    while (w > a && cui__edit_is_word((unsigned char)s[w - 1])) w--;
+    static const char *const last[] = { "then", "do", "else", "repeat", "catch" };
+    for (int i = 0; i < CUI_COUNTOF(last); i++)
+        if ((int)strlen(last[i]) == k - w && !strncmp(s + w, last[i], (size_t)(k - w))) return true;
+    if (s[k - 1] == ')') {
+        for (int i = a; i + 8 <= k; i++)
+            if (!strncmp(s + i, "function", 8) && (i == a || !cui__edit_is_word((unsigned char)s[i - 1]))) return true;
+    }
+    if (k - a > 6 && !strncmp(s + a, "local ", 6)) a += 6;
+    static const char *const first[] = { "record ", "union ", "interface " };
+    for (int i = 0; i < CUI_COUNTOF(first); i++)
+        if ((int)strlen(first[i]) <= k - a && !strncmp(s + a, first[i], strlen(first[i]))) return true;
+    return false;
+}
+
 /* Enter: a new line at the indentation of this one, a level deeper after an
- * opening brace (C-like languages) or a colon (Python); between a pair of
- * braces the closing one moves down a line of its own. */
+ * opening brace (C-like languages), a colon (Python) or a line that opens a
+ * block (Lua, Titan); between a pair of braces the closing one moves down a
+ * line of its own. */
 static void cui__ed_newline(cui__ed *E, int lang_kind) {
     cui_edit_state *e = &E->st->ed;
     int s0 = CUI_MIN(e->cursor, e->anchor), s1 = CUI_MAX(e->cursor, e->anchor);
@@ -297,7 +320,8 @@ static void cui__ed_newline(cui__ed *E, int lang_kind) {
     int k = s0;
     while (k > ls && (E->buf[k - 1] == ' ' || E->buf[k - 1] == '\t')) k--;
     char before = k > ls ? E->buf[k - 1] : 0;
-    bool deeper = (lang_kind == 1 && (before == '{' || before == '[' || before == '(')) || (lang_kind == 2 && before == ':');
+    bool deeper = (lang_kind == 1 && (before == '{' || before == '[' || before == '(')) || (lang_kind == 2 && before == ':') ||
+                  (lang_kind == 3 && cui__ed_opens_block(E->buf, ls, k));
     int j = s1;
     while (j < E->len && (E->buf[j] == ' ' || E->buf[j] == '\t')) j++;
     char after = j < E->len ? E->buf[j] : 0;
@@ -335,21 +359,26 @@ static void cui__ed_type(cui__ed *E, const char *text, int n, int lang_kind) {
     cui__ed_replace(E, s0, s1, text, n, s1 > s0 ? 3 : 1);
 }
 
-/* Whether a block comment is open after s[i, e) when one was open before
- * (in): a quick scan that follows the tokenizer (strings end at the line
- * end; a line without a '/' cannot open one). */
-static bool cui__ed_scan_line(const cui__lang *L, const char *s, int i, int e, bool in) {
-    if (!in && !memchr(s + i, '/', (size_t)(e - i))) return false;
+/* The block comment or long string open after s[i, e), given the one open
+ * before (in): a quick scan that follows the tokenizer (strings end at the
+ * line end; a line without a '/' cannot open a C comment). */
+static uint8_t cui__ed_scan_line(const cui__lang *L, const char *s, int i, int e, uint8_t in) {
+    if (L->lua_comments) {   /* long brackets: the tokenizer follows them; a line without '[' cannot open one */
+        if (!in && !memchr(s + i, '[', (size_t)(e - i))) return 0;
+        cui__tokenize(L, false, s + i, e - i, &in, NULL, 0);
+        return in;
+    }
+    if (!in && !memchr(s + i, '/', (size_t)(e - i))) return 0;
     size_t lc = L->line_comment ? strlen(L->line_comment) : 0;
     while (i < e) {
         if (in) {
             while (i < e && !(s[i] == '*' && i + 1 < e && s[i + 1] == '/')) i++;
-            if (i < e) { i += 2; in = false; }
+            if (i < e) { i += 2; in = 0; }
             continue;
         }
         char c = s[i];
         if (lc && (size_t)(e - i) >= lc && strncmp(s + i, L->line_comment, lc) == 0) break;
-        if (c == '/' && i + 1 < e && s[i + 1] == '*') { in = true; continue; }
+        if (c == '/' && i + 1 < e && s[i + 1] == '*') { in = 1; continue; }
         if (c == '"' || c == '\'' || (c == '`' && L->backtick)) {
             i++;
             while (i < e && s[i] != c) { if (s[i] == '\\' && i + 1 < e) i++; i++; }
@@ -361,10 +390,10 @@ static bool cui__ed_scan_line(const cui__lang *L, const char *s, int i, int e, b
     return in;
 }
 
-/* Block comment open at the start of line `upto`. */
-static bool cui__ed_block_state(const cui__ed *E, const cui__lang *L, int upto) {
-    if (!L->block_comments) return false;
-    bool in = false;
+/* Block comment or long string open at the start of line `upto`. */
+static uint8_t cui__ed_block_state(const cui__ed *E, const cui__lang *L, int upto) {
+    if (!L->block_comments && !L->lua_comments) return 0;
+    uint8_t in = 0;
     for (int line = 0; line < upto; line++) in = cui__ed_scan_line(L, E->buf, E->ls[line], cui__ed_end(E, line), in);
     return in;
 }
@@ -376,7 +405,8 @@ typedef struct {
     const char *text;           /* a copy of the lines in view; text[0] is byte `base` */
     int base, first, count, nl;
     const int *ls;              /* starts of the lines in view and the one after */
-    bool in_block, json, empty, focused, show_line, ro;
+    uint8_t in_block;
+    bool json, empty, focused, show_line, ro;
     cui__lang lang;
     int tab, cursor, anchor, caret_line, caret_col;
     int br_line[2], br_col[2];
@@ -462,7 +492,7 @@ static void cui__paint_editor(cui_ctx *ui, cui_node *n, void *data) {
     cui_push_clip(ui, code);
     cui__tok *toks = NULL;
     int tok_cap = 0;
-    bool block = p->in_block;
+    uint8_t block = p->in_block;
     for (int k = 0; k < p->count; k++) {
         int line = p->first + k;
         int ls = p->ls[k] - p->base, le = p->ls[k + 1] - 1 - p->base;   /* in text */
@@ -504,7 +534,7 @@ static void cui__paint_editor(cui_ctx *ui, cui_node *n, void *data) {
         if (stop < le) stop = cui__utf8_next(s, le, stop);
         int nn = stop - ls;
         if (nn + 1 > tok_cap) { tok_cap = nn + 1; toks = cui__frame_alloc(ui, sizeof *toks * (size_t)tok_cap); }
-        bool was_block = block;
+        uint8_t was_block = block;
         int nt = cui__tokenize(&p->lang, p->json, s + ls, nn, &block, toks, tok_cap);
         int pos = ls, col = 0;
         for (int t = 0; t < nt; t++) {
@@ -518,7 +548,7 @@ static void cui__paint_editor(cui_ctx *ui, cui_node *n, void *data) {
             cui__ed_run(ui, p, s, a, b, ca, x0, y + ty, p->colors[toks[t].kind]);
         }
         /* a block comment opened past the columns in view still carries on */
-        if (stop < le && p->lang.block_comments) block = cui__ed_scan_line(&p->lang, s, ls, le, was_block);
+        if (stop < le && (p->lang.block_comments || p->lang.lua_comments)) block = cui__ed_scan_line(&p->lang, s, ls, le, was_block);
     }
     /* placeholder */
     if (p->empty && p->placeholder)
@@ -581,11 +611,12 @@ void cui_code_editor_find(cui_ctx *ui, const char *id, const char *query) {
 }
 
 /* how Enter indents: 1 braces (C, C++, JavaScript, TypeScript, Rust, Go,
- * JSON), 2 colons (Python), 0 neither */
+ * JSON), 2 colons (Python), 3 block words (Lua, Titan), 0 neither */
 static int cui__ed_lang_kind(const char *lang) {
     static const char *const braces[] = { "c", "cpp", "c++", "h", "js", "ts", "javascript", "typescript", "rust", "rs", "go", "json" };
     if (!lang) return 0;
     for (int i = 0; i < CUI_COUNTOF(braces); i++) if (!strcmp(lang, braces[i])) return 1;
+    if (!strcmp(lang, "lua") || !strcmp(lang, "titan")) return 3;
     return !strcmp(lang, "python") || !strcmp(lang, "py") ? 2 : 0;
 }
 

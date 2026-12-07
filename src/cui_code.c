@@ -54,10 +54,19 @@ static const char *const ty_sql[] = { "integer", "int", "smallint", "bigint", "t
                                       "time", "timestamp", "timestamptz", "interval", "uuid", "json", "jsonb", "blob", "bytea",
                                       "serial", "bigserial", "money", "xml", "array", "map", "struct", NULL };
 static const char *const const_sql[] = { "null", "true", "false", NULL };
+static const char *const kw_lua[] = { "and", "break", "do", "else", "elseif", "end", "for", "function", "global", "goto",
+                                      "if", "in", "local", "not", "or", "repeat", "return", "then", "until", "while", NULL };
+/* Titan's reserved words, without the constants */
+static const char *const kw_titan[] = { "and", "as", "break", "case", "catch", "const", "defer", "do", "else", "elseif",
+                                        "end", "finally", "for", "foreign", "function", "goto", "if", "import", "in",
+                                        "interface", "is", "local", "not", "or", "owned", "raise", "record", "repeat",
+                                        "return", "then", "type", "union", "until", "when", "while", NULL };
+static const char *const ty_titan[] = { "integer", "float", "string", "boolean", "value", NULL };
+static const char *const const_lua[] = { "nil", "true", "false", NULL };
 static const char *const none[] = { NULL };
 
 cui__lang cui__lang_for(const char *lang) {
-    cui__lang l = { none, none, NULL, NULL, false, false, false, false };
+    cui__lang l = { none, none, NULL, NULL, false, false, false, false, false, false, NULL, false };
     if (!lang) return l;
     if (!strcmp(lang, "c") || !strcmp(lang, "cpp") || !strcmp(lang, "c++") || !strcmp(lang, "h")) {
         l.kw = kw_c; l.types = ty_c; l.line_comment = "//"; l.block_comments = true; l.hash_preproc = true;
@@ -74,6 +83,10 @@ cui__lang cui__lang_for(const char *lang) {
     } else if (!strcmp(lang, "sql")) {
         l.kw = kw_sql; l.types = ty_sql; l.consts = const_sql; l.line_comment = "--"; l.block_comments = true;
         l.no_caps_types = true; l.fold_case = true;
+    } else if (!strcmp(lang, "lua")) {
+        l.kw = kw_lua; l.consts = const_lua; l.line_comment = "--"; l.lua_comments = true;
+    } else if (!strcmp(lang, "titan")) {
+        l.kw = kw_titan; l.types = ty_titan; l.consts = const_lua; l.line_comment = "--"; l.lua_comments = true;
     } else if (!strcmp(lang, "text") || !strcmp(lang, "plain")) {
         l.plain = true;
     }
@@ -98,23 +111,70 @@ static bool cui__in_list(const char *const *list, const char *s, int n, bool fol
 static bool cui__ident_start(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (unsigned char)c >= 0x80; }
 static bool cui__ident_char(char c) { return cui__ident_start(c) || (c >= '0' && c <= '9'); }
 
-/* Tokenize one line. *in_block carries an open block comment between lines. */
-int cui__tokenize(const cui__lang *L, bool json, const char *s, int n, bool *in_block, cui__tok *out, int cap) {
+/* Lua and Titan long brackets. The level ('=' count) of the opening bracket at s[i], or -1. */
+static int cui__long_open(const char *s, int i, int n) {
+    if (i >= n || s[i] != '[') return -1;
+    int k = i + 1;
+    while (k < n && s[k] == '=') k++;
+    return k < n && s[k] == '[' ? k - i - 1 : -1;
+}
+/* Just past the first closing bracket of exactly this level in s[i..n), or -1. */
+static int cui__long_close(const char *s, int i, int n, int level) {
+    for (; i < n; i++) {
+        if (s[i] != ']') continue;
+        int k = i + 1;
+        while (k < n && s[k] == '=') k++;
+        if (k - i - 1 == level && k < n && s[k] == ']') return k + 1;
+    }
+    return -1;
+}
+/* A long comment (kind 0) or string (kind 1) whose body starts at s[i]: its end on this line,
+ * or n with *state carrying it to the next line. */
+static int cui__long_body(const char *s, int i, int n, int level, int kind, uint8_t *state) {
+    int end = cui__long_close(s, i, n, level);
+    if (end >= 0) return end;
+    *state = (uint8_t)(2 + 2 * (level < CUI__LONG_LEVEL_MAX ? level : CUI__LONG_LEVEL_MAX) + kind);
+    return n;
+}
+
+/* Tokenize one line. *state carries an open block comment or long string between lines. */
+int cui__tokenize(const cui__lang *L, bool json, const char *s, int n, uint8_t *state, cui__tok *out, int cap) {
     int count = 0, i = 0;
 #define EMIT(st, ln, k) do { if (count < cap) { out[count].start = (st); out[count].len = (ln); out[count].kind = (uint8_t)(k); count++; } } while (0)
     if (L->plain) { if (n > 0) EMIT(0, n, TK_TEXT); return count; }
     while (i < n) {
-        if (*in_block) {
+        if (*state == 1) {
             int st = i;
             while (i < n && !(s[i] == '*' && i + 1 < n && s[i + 1] == '/')) i++;
-            if (i < n) { i += 2; *in_block = false; }
+            if (i < n) { i += 2; *state = 0; }
             EMIT(st, i - st, TK_COMMENT);
+            continue;
+        }
+        if (*state >= 2) {   /* inside a long comment or string from an earlier line */
+            int st = i, kind = (*state & 1) ? TK_STRING : TK_COMMENT, end = cui__long_close(s, i, n, (*state - 2) / 2);
+            if (end >= 0) { i = end; *state = 0; } else i = n;
+            EMIT(st, i - st, kind);
             continue;
         }
         char c = s[i];
         if (c == ' ' || c == '\t') { int st = i; while (i < n && (s[i] == ' ' || s[i] == '\t')) i++; EMIT(st, i - st, TK_TEXT); continue; }
+        if (L->lua_comments && c == '-' && i + 1 < n && s[i + 1] == '-') {
+            int level = cui__long_open(s, i + 2, n), st = i;
+            if (level < 0) { EMIT(i, n - i, TK_COMMENT); break; }   /* -- to the end of the line */
+            i = cui__long_body(s, i + 4 + level, n, level, 0, state);
+            EMIT(st, i - st, TK_COMMENT);
+            continue;
+        }
+        if (L->lua_comments && c == '[') {
+            int level = cui__long_open(s, i, n), st = i;
+            if (level >= 0) {
+                i = cui__long_body(s, i + 2 + level, n, level, 1, state);
+                EMIT(st, i - st, TK_STRING);
+                continue;
+            }
+        }
         if (L->line_comment && strncmp(s + i, L->line_comment, strlen(L->line_comment)) == 0) { EMIT(i, n - i, TK_COMMENT); break; }
-        if (L->block_comments && c == '/' && i + 1 < n && s[i + 1] == '*') { *in_block = true; continue; }
+        if (L->block_comments && c == '/' && i + 1 < n && s[i + 1] == '*') { *state = 1; continue; }
         if (L->hash_preproc && c == '#') {
             int st = i;
             i++;
@@ -183,19 +243,19 @@ void cui__syntax_colors(cui_ctx *ui, cui_color *c) {
 }
 
 /* the highlighter by language name, for other components (the diff viewer) */
-int cui__tokenize_lang(const char *lang, const char *s, int n, bool *in_block, cui__tok *out, int cap) {
+int cui__tokenize_lang(const char *lang, const char *s, int n, uint8_t *state, cui__tok *out, int cap) {
     bool json = lang && !strcmp(lang, "json");
     cui__lang L = cui__lang_for(json ? NULL : lang);
-    return cui__tokenize(&L, json, s, n, in_block, out, cap < 256 ? cap : 256);
+    return cui__tokenize(&L, json, s, n, state, out, cap < 256 ? cap : 256);
 }
 
-float cui__draw_code_line(cui_ctx *ui, const char *lang, const char *s, int n, bool *in_block, float x, float y, float size, const cui_color *colors, float max_x) {
+float cui__draw_code_line(cui_ctx *ui, const char *lang, const char *s, int n, uint8_t *state, float x, float y, float size, const cui_color *colors, float max_x) {
     if (!lang) {
         cui__draw_text_line(ui, CUI_FONT_MONO, size, x, y, colors[TK_TEXT], s, n, true);
         return x + cui__text_width(ui, CUI_FONT_MONO, size, s, n, true);
     }
     cui__tok tk[256];
-    int nt = cui__tokenize_lang(lang, s, n, in_block, tk, 256), pos = 0;
+    int nt = cui__tokenize_lang(lang, s, n, state, tk, 256), pos = 0;
     for (int t = 0; t < nt && x <= max_x; t++) {
         if (tk[t].start > pos) x += cui__text_width(ui, CUI_FONT_MONO, size, s + pos, tk[t].start - pos, true);
         cui__draw_text_line(ui, CUI_FONT_MONO, size, x, y, colors[tk[t].kind], s + tk[t].start, tk[t].len, true);
@@ -225,7 +285,7 @@ static void cui__paint_code(cui_ctx *ui, cui_node *n, void *data) {
     cui_rect r = n->rect;
     float fh = cui__font_line_height(ui, CUI_FONT_MONO, p->size);
     float x0 = r.x + p->pad + p->gutter, y = r.y + p->pad;
-    bool block = false;
+    uint8_t block = 0;
     int line = 1, i = 0;
     cui__tok toks[256];
     while (i <= p->len) {

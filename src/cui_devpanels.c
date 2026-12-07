@@ -237,7 +237,7 @@ static void cui__paint_stk_source(cui_ctx *ui, cui_node *n, void *data) {
     const char *ln = cui__frame_printf(ui, "%d", last);
     float gw = cui__text_width(ui, CUI_FONT_MONO, p->size, ln, -1, true) + 20;
     cui_push_clip(ui, r);
-    bool block = false;
+    uint8_t block = 0;
     for (int k = 0; k < fr->source_count; k++) {
         int line = fr->source_first + k;
         float y = r.y + 6 + k * p->lh;
