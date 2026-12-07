@@ -9,8 +9,11 @@ A build has one window backend, set with `-DCUI_PLATFORM=` (`auto` is Win32 on W
 | Linux, X11 | `x11` | OpenGL (GLX), software, Vulkan (`CUI_VULKAN`) | read and set |
 | Linux, Wayland | `wayland` | OpenGL (EGL), software, Vulkan (`CUI_VULKAN`) | compositor controlled |
 | Any | `sdl2`, `sdl3`, `glfw` | OpenGL, software | as the library gives it |
+| Linux, BSD, no display | `headless` | software, in memory | kept, not shown |
 
 The GPU renderers and the Wayland window are built with CMake only, not in the single-file distribution. `CUI_RENDERER=gpu` picks the GPU renderer at run time; [Performance](performance.md#direct3d-12-vulkan-and-metal-against-opengl) compares them.
+
+`-DCUI_PLATFORM=headless` builds the app layer with no window system, for machines without a display (CI, build hosts) and for screenshots: frames are drawn by the software renderer into memory, `cui_app_screenshot` and `CUI_SCREENSHOT` read them back, and `cui_app_backend` returns `"headless"`. No input ever arrives, so a frame with nothing to wait for sleeps 50 ms instead of waiting for an event; the size comes from `cui_app_desc` and `cui_app_set_size` (clamped to at most 16384 physical pixels a side), and the scale from `CUI_SCALE` (between 0.25 and 8, else 1). File dialogs and opening URLs work as in the X11 build. It links only `libm` and the thread library.
 
 On Windows, `cui_app_file_dialog` with `CUI_FILE_FOLDER` works from either a single-threaded or a multithreaded COM apartment. The call waits for selection or cancellation in both cases.
 

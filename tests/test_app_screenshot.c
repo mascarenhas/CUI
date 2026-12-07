@@ -16,7 +16,7 @@ static bool is_solid_rgba(const unsigned char *pixels, size_t len, cui_color col
 
 /** Captures the same static software frame twice into one cleared buffer. */
 int main(void) {
-#if !defined(_WIN32) && !defined(__APPLE__)
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(CUI_TEST_HEADLESS)
     if (!getenv("DISPLAY") && !getenv("WAYLAND_DISPLAY")) {
         puts("skip: screenshot test needs a display");
         return 77;
