@@ -116,90 +116,105 @@ struct cui_gl_renderer {
     int tex_count, tex_cap;
 };
 
-static const char *cui__vs_src =
-    "in vec2 a_pos;\n"
-    "in vec2 a_uv;\n"
-    "in vec2 a_local;\n"
-    "in vec2 a_half;\n"
-    "in vec4 a_radii;\n"
-    "in vec2 a_params;\n"
-    "in vec4 a_color;\n"
-    "in vec4 a_bcolor;\n"
-    "uniform vec2 u_viewport;\n"
-    "out vec2 v_uv;\n"
-    "out vec2 v_local;\n"
-    "flat out vec2 v_half;\n"
-    "flat out vec4 v_radii;\n"
-    "flat out vec2 v_params;\n"
-    "out vec4 v_color;\n"
-    "flat out vec4 v_bcolor;\n"
-    "void main() {\n"
-    "  v_uv = a_uv; v_local = a_local; v_half = a_half; v_radii = a_radii;\n"
-    "  v_params = a_params; v_color = a_color; v_bcolor = a_bcolor;\n"
-    "  gl_Position = vec4(a_pos.x / u_viewport.x * 2.0 - 1.0, 1.0 - a_pos.y / u_viewport.y * 2.0, 0.0, 1.0);\n"
-    "}\n";
+/* The shaders, after the lines that differ between OpenGL 3.3 and OpenGL ES 3 (WebGL 2): each
+ * whole source is one static string, the text cui_gl_shader_source hands out. */
+#define CUI__GL_PRELUDE_CORE "#version 330 core\n"
+#define CUI__GL_PRELUDE_ES "#version 300 es\nprecision highp float;\nprecision highp int;\n"
 
-static const char *cui__fs_src =
-    "in vec2 v_uv;\n"
-    "in vec2 v_local;\n"
-    "flat in vec2 v_half;\n"
-    "flat in vec4 v_radii;\n"
-    "flat in vec2 v_params;\n"
-    "in vec4 v_color;\n"
-    "flat in vec4 v_bcolor;\n"
-    "uniform sampler2D u_tex;\n"
-    "out vec4 frag;\n"
-    "float sd_rrect(vec2 p, vec2 b, vec4 r) {\n"
-    "  float rr = p.x < 0.0 ? (p.y < 0.0 ? r.x : r.w) : (p.y < 0.0 ? r.y : r.z);\n"
-    "  rr = min(rr, min(b.x, b.y));\n"
-    "  vec2 q = abs(p) - b + rr;\n"
-    "  return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - rr;\n"
+#define CUI__GL_VS \
+    "in vec2 a_pos;\n" \
+    "in vec2 a_uv;\n" \
+    "in vec2 a_local;\n" \
+    "in vec2 a_half;\n" \
+    "in vec4 a_radii;\n" \
+    "in vec2 a_params;\n" \
+    "in vec4 a_color;\n" \
+    "in vec4 a_bcolor;\n" \
+    "uniform vec2 u_viewport;\n" \
+    "out vec2 v_uv;\n" \
+    "out vec2 v_local;\n" \
+    "flat out vec2 v_half;\n" \
+    "flat out vec4 v_radii;\n" \
+    "flat out vec2 v_params;\n" \
+    "out vec4 v_color;\n" \
+    "flat out vec4 v_bcolor;\n" \
+    "void main() {\n" \
+    "  v_uv = a_uv; v_local = a_local; v_half = a_half; v_radii = a_radii;\n" \
+    "  v_params = a_params; v_color = a_color; v_bcolor = a_bcolor;\n" \
+    "  gl_Position = vec4(a_pos.x / u_viewport.x * 2.0 - 1.0, 1.0 - a_pos.y / u_viewport.y * 2.0, 0.0, 1.0);\n" \
     "}\n"
-    "float erf_(float x) {\n"
-    "  float s = sign(x); x = abs(x);\n"
-    "  float t = 1.0 / (1.0 + 0.3275911 * x);\n"
-    "  float y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * exp(-x * x);\n"
-    "  return s * y;\n"
-    "}\n"
-    "float bayer8(vec2 p) {\n"
-    "  ivec2 q = ivec2(mod(floor(p), 8.0));\n"
-    "  int a = q.x ^ q.y, y = q.y;\n"
-    "  int m = ((a & 1) << 5) | ((y & 1) << 4) | ((a & 2) << 2) | ((y & 2) << 1) | ((a & 4) >> 1) | ((y & 4) >> 2);\n"
-    "  return (float(m) + 0.5) / 64.0;\n"
-    "}\n"
-    "void main() {\n"
-    "  int mode = int(v_params.y + 0.5);\n"
-    "  vec4 c = v_color;\n"
-    "  if (mode == 4) { frag = vec4(c.rgb * c.a, c.a); return; }\n"
-    "  if (mode == 0) { float a = c.a * texture(u_tex, v_uv).r; frag = vec4(c.rgb * a, a); return; }\n"
-    "  float d = sd_rrect(v_local, v_half, v_radii);\n"
-    "  if (mode == 1) {\n"
-    "    float outer = clamp(0.5 - d, 0.0, 1.0);\n"
-    "    float bw = v_params.x;\n"
-    "    float inner = bw > 0.0 ? clamp(0.5 - (d + bw), 0.0, 1.0) : outer;\n"
-    "    float fa = c.a * inner, ba = v_bcolor.a * (outer - inner);\n"
-    "    frag = vec4(c.rgb * fa + v_bcolor.rgb * ba, fa + ba);\n"
-    "  } else if (mode == 2) {\n"
-    "    float s = max(v_params.x, 0.01);\n"
-    "    float a = c.a * 0.5 * (1.0 - erf_(d / (s * 1.41421356)));\n"
-    "    frag = vec4(c.rgb * a, a);\n"
-    "  } else if (mode == 5) {\n"
-    "    float t = bayer8(v_uv);\n"
-    "    float k = t >= v_params.x && t < c.a ? v_bcolor.a * clamp(0.5 - d, 0.0, 1.0) : 0.0;\n"
-    "    frag = vec4(v_bcolor.rgb * k, k);\n"
-    "  } else {\n"
-    "    float cov = clamp(0.5 - d, 0.0, 1.0);\n"
-    "    vec4 t = texture(u_tex, v_uv);\n"
-    "    float k = c.a * cov;\n"
-    "    frag = vec4(t.rgb * t.a * c.rgb * k, t.a * k);\n"
-    "  }\n"
-    "}\n";
 
-static GLuint_ cui__gl_shader(cui_gl_renderer *r, GLenum_ type, const char *src) {
-    const char *prefix = r->es ? "#version 300 es\nprecision highp float;\nprecision highp int;\n" : "#version 330 core\n";
-    const char *srcs[2] = { prefix, src };
+#define CUI__GL_FS \
+    "in vec2 v_uv;\n" \
+    "in vec2 v_local;\n" \
+    "flat in vec2 v_half;\n" \
+    "flat in vec4 v_radii;\n" \
+    "flat in vec2 v_params;\n" \
+    "in vec4 v_color;\n" \
+    "flat in vec4 v_bcolor;\n" \
+    "uniform sampler2D u_tex;\n" \
+    "out vec4 frag;\n" \
+    "float sd_rrect(vec2 p, vec2 b, vec4 r) {\n" \
+    "  float rr = p.x < 0.0 ? (p.y < 0.0 ? r.x : r.w) : (p.y < 0.0 ? r.y : r.z);\n" \
+    "  rr = min(rr, min(b.x, b.y));\n" \
+    "  vec2 q = abs(p) - b + rr;\n" \
+    "  return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - rr;\n" \
+    "}\n" \
+    "float erf_(float x) {\n" \
+    "  float s = sign(x); x = abs(x);\n" \
+    "  float t = 1.0 / (1.0 + 0.3275911 * x);\n" \
+    "  float y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * exp(-x * x);\n" \
+    "  return s * y;\n" \
+    "}\n" \
+    "float bayer8(vec2 p) {\n" \
+    "  ivec2 q = ivec2(mod(floor(p), 8.0));\n" \
+    "  int a = q.x ^ q.y, y = q.y;\n" \
+    "  int m = ((a & 1) << 5) | ((y & 1) << 4) | ((a & 2) << 2) | ((y & 2) << 1) | ((a & 4) >> 1) | ((y & 4) >> 2);\n" \
+    "  return (float(m) + 0.5) / 64.0;\n" \
+    "}\n" \
+    "void main() {\n" \
+    "  int mode = int(v_params.y + 0.5);\n" \
+    "  vec4 c = v_color;\n" \
+    "  if (mode == 4) { frag = vec4(c.rgb * c.a, c.a); return; }\n" \
+    "  if (mode == 0) { float a = c.a * texture(u_tex, v_uv).r; frag = vec4(c.rgb * a, a); return; }\n" \
+    "  float d = sd_rrect(v_local, v_half, v_radii);\n" \
+    "  if (mode == 1) {\n" \
+    "    float outer = clamp(0.5 - d, 0.0, 1.0);\n" \
+    "    float bw = v_params.x;\n" \
+    "    float inner = bw > 0.0 ? clamp(0.5 - (d + bw), 0.0, 1.0) : outer;\n" \
+    "    float fa = c.a * inner, ba = v_bcolor.a * (outer - inner);\n" \
+    "    frag = vec4(c.rgb * fa + v_bcolor.rgb * ba, fa + ba);\n" \
+    "  } else if (mode == 2) {\n" \
+    "    float s = max(v_params.x, 0.01);\n" \
+    "    float a = c.a * 0.5 * (1.0 - erf_(d / (s * 1.41421356)));\n" \
+    "    frag = vec4(c.rgb * a, a);\n" \
+    "  } else if (mode == 5) {\n" \
+    "    float t = bayer8(v_uv);\n" \
+    "    float k = t >= v_params.x && t < c.a ? v_bcolor.a * clamp(0.5 - d, 0.0, 1.0) : 0.0;\n" \
+    "    frag = vec4(v_bcolor.rgb * k, k);\n" \
+    "  } else {\n" \
+    "    float cov = clamp(0.5 - d, 0.0, 1.0);\n" \
+    "    vec4 t = texture(u_tex, v_uv);\n" \
+    "    float k = c.a * cov;\n" \
+    "    frag = vec4(t.rgb * t.a * c.rgb * k, t.a * k);\n" \
+    "  }\n" \
+    "}\n"
+
+static const char cui__vs_core[] = CUI__GL_PRELUDE_CORE CUI__GL_VS;
+static const char cui__vs_es[] = CUI__GL_PRELUDE_ES CUI__GL_VS;
+static const char cui__fs_core[] = CUI__GL_PRELUDE_CORE CUI__GL_FS;
+static const char cui__fs_es[] = CUI__GL_PRELUDE_ES CUI__GL_FS;
+
+const char *cui_gl_shader_source(int stage, bool es) {
+    if (stage == GL_VERTEX_SHADER_) return es ? cui__vs_es : cui__vs_core;
+    if (stage == GL_FRAGMENT_SHADER_) return es ? cui__fs_es : cui__fs_core;
+    return NULL;
+}
+
+static GLuint_ cui__gl_shader(cui_gl_renderer *r, GLenum_ type) {
+    const char *src = cui_gl_shader_source((int)type, r->es);
     GLuint_ s = r->gl.CreateShader(type);
-    r->gl.ShaderSource(s, 2, srcs, NULL);
+    r->gl.ShaderSource(s, 1, &src, NULL);
     r->gl.CompileShader(s);
     GLint_ ok = 0;
     r->gl.GetShaderiv(s, GL_COMPILE_STATUS_, &ok);
@@ -252,8 +267,8 @@ cui_gl_renderer *cui_gl_create(cui_gl_loader loader) {
             return NULL;
         }
     }
-    GLuint_ vs = cui__gl_shader(r, GL_VERTEX_SHADER_, cui__vs_src);
-    GLuint_ fs = cui__gl_shader(r, GL_FRAGMENT_SHADER_, cui__fs_src);
+    GLuint_ vs = cui__gl_shader(r, GL_VERTEX_SHADER_);
+    GLuint_ fs = cui__gl_shader(r, GL_FRAGMENT_SHADER_);
     if (!vs || !fs) { free(r); return NULL; }
     r->program = r->gl.CreateProgram();
     r->gl.AttachShader(r->program, vs);

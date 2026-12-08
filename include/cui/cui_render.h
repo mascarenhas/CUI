@@ -74,6 +74,14 @@ CUI_API void cui_gl_read_pixels(cui_gl_renderer *r, int width, int height, void 
  * like, as in virtual machines and remote sessions). CUI's own software renderer,
  * which redraws only what changed, is then much cheaper. */
 CUI_API bool cui_gl_is_software(const cui_gl_renderer *r);
+/* The source of the renderer's shaders, for a renderer of the same draw data elsewhere
+ * (WebGL 2 through JavaScript, an engine of its own): stage is GL_VERTEX_SHADER (0x8B31) or
+ * GL_FRAGMENT_SHADER (0x8B30), es picks OpenGL ES 3 / WebGL 2 ("#version 300 es" with
+ * precision) over OpenGL 3.3 core. The whole text cui_gl_create compiles, in a static string;
+ * NULL for another stage. The attributes are bound to locations 0 to 7 in the order a_pos,
+ * a_uv, a_local, a_half, a_radii, a_params, a_color, a_bcolor (the fields of cui_vertex), and
+ * the uniforms are u_viewport (pixels) and u_tex (texture unit 0). */
+CUI_API const char *cui_gl_shader_source(int stage, bool es);
 
 /* ---- Direct3D 12, Vulkan and Metal (built with CUI_D3D12, CUI_VULKAN, CUI_METAL) ---- */
 
