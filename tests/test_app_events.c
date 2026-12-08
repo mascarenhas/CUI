@@ -15,6 +15,8 @@
 #include <dlfcn.h>
 #include <string.h>
 #include "xdg-shell-client-protocol.h"
+#elif defined(CUI_EVENTS_LINUX)
+#include <dlfcn.h>
 #else
 #include <X11/Xlib.h>
 #endif
@@ -91,6 +93,48 @@ static bool post_close(cui_app *app) {
     if (!listener || !listener->close) return false;
     listener->close(wl_proxy_get_user_data(toplevel), (struct xdg_toplevel *)toplevel);
     return true;
+}
+#elif defined(CUI_EVENTS_LINUX)
+/* Multi-backend Linux build links no X11 client library: load libX11.so.6 at run time. */
+typedef struct {
+    int type;
+    unsigned long serial;
+    int send_event;
+    void *display;
+    unsigned long window;
+    unsigned long message_type;
+    int format;
+    union { char b[20]; short s[10]; long l[5]; } data;
+} linux_xclient_event;
+typedef union { linux_xclient_event xclient; long pad[24]; } linux_xevent;
+
+static bool post_close(cui_app *app) {
+    void *lib = dlopen("libX11.so.6", RTLD_LAZY);
+    if (!lib) return false;
+    void *(*open_dpy)(const char *) = NULL;
+    unsigned long (*intern)(void *, const char *, int) = NULL;
+    int (*send_ev)(void *, unsigned long, int, long, linux_xevent *) = NULL;
+    int (*sync_dpy)(void *, int) = NULL;
+    int (*close_dpy)(void *) = NULL;
+    *(void **)&open_dpy = dlsym(lib, "XOpenDisplay");
+    *(void **)&intern = dlsym(lib, "XInternAtom");
+    *(void **)&send_ev = dlsym(lib, "XSendEvent");
+    *(void **)&sync_dpy = dlsym(lib, "XSync");
+    *(void **)&close_dpy = dlsym(lib, "XCloseDisplay");
+    if (!open_dpy || !intern || !send_ev || !sync_dpy || !close_dpy) { dlclose(lib); return false; }
+    void *display = open_dpy(NULL);
+    if (!display) { dlclose(lib); return false; }
+    linux_xevent event = { 0 };
+    event.xclient.type = 33;   /* ClientMessage */
+    event.xclient.window = (unsigned long)(uintptr_t)cui_app_native_window(app);
+    event.xclient.message_type = intern(display, "WM_PROTOCOLS", 0);
+    event.xclient.format = 32;
+    event.xclient.data.l[0] = (long)intern(display, "WM_DELETE_WINDOW", 0);
+    bool posted = send_ev(display, event.xclient.window, 0, 0, &event) != 0;
+    sync_dpy(display, 0);
+    close_dpy(display);
+    dlclose(lib);
+    return posted;
 }
 #else
 /** Send WM_DELETE_WINDOW from a separate X11 connection like a window manager. */
@@ -175,6 +219,9 @@ int main(void) {
     if (!getenv("WAYLAND_DISPLAY") && !getenv("WAYLAND_SOCKET")) return 77;
 #elif defined(CUI_EVENTS_X11)
     if (!getenv("DISPLAY")) return 77;
+#elif defined(CUI_EVENTS_LINUX)
+    if (!getenv("DISPLAY")) return 77;
+    setenv("CUI_BACKEND", "x11", 1);
 #elif !defined(_WIN32)
     if (!getenv("DISPLAY") && !getenv("WAYLAND_DISPLAY")) return 77;
 #endif

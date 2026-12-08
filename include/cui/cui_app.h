@@ -112,8 +112,9 @@ typedef struct cui_app_desc {
      * Default: the system's title bar. */
     bool custom_title_bar;
     /* The window backend, by its cui_app_backend name ("x11", "wayland", "headless", ...).
-     * NULL, "" or "auto": the build's own. A backend the build does not have makes
-     * cui_app_create return NULL, and cui_app_last_error says why. */
+     * NULL, "" or "auto": the build's own (CUI_PLATFORM=linux: $CUI_BACKEND, else the first
+     * of Wayland, X11 and headless that opens a window). A backend the build does not have,
+     * or that cannot open a window, makes cui_app_create return NULL (cui_app_last_error). */
     const char *backend;
 } cui_app_desc;
 
@@ -305,7 +306,8 @@ CUI_API void cui_app_follow_system_theme(cui_app *app, bool follow);
 CUI_API bool cui_app_is_software(cui_app *app);
 /* HWND, NSWindow*, X11 Window (cast to uintptr_t), SDL_Window* or GLFWwindow*. */
 CUI_API void *cui_app_native_window(cui_app *app);
-/* Name of the active backend: "win32", "cocoa", "x11", "wayland", "headless", "sdl2", "glfw". */
+/* Name of the active backend: "win32", "cocoa", "x11", "wayland", "headless", "sdl2", "glfw".
+ * With several (CUI_PLATFORM=linux), the one chosen for the app. */
 CUI_API const char *cui_app_backend(cui_app *app);
 
 /* Native file dialogs. Blocking; returns true and writes the chosen path

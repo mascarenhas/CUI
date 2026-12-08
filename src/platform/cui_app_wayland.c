@@ -11,9 +11,19 @@
  *
  * Not here yet: text input methods (text-input-v3), compose and dead keys, files dropped on
  * the window, a window title drawn in the built-in title bar, and placing the window (Wayland
- * has no window positions). Built with -DCUI_PLATFORM=wayland, instead of the X11 backend. */
+ * has no window positions). Built with -DCUI_PLATFORM=wayland, instead of the X11 backend, or
+ * with it and the headless one (-DCUI_PLATFORM=linux), when libwayland-client, libwayland-cursor,
+ * libxkbcommon and libwayland-egl are loaded with dlopen (cui_dynsym.c) and the core protocol
+ * objects (wl_surface_interface, ...) are private copies under other names (cui_wl_rename.h). */
+#define CUI__PLAT_BACKEND wayland   /* (its names in a build with several backends: cui_platform.h) */
 #include "cui_platform.h"
 
+#ifdef CUI_PLATFORM_MULTI
+#ifndef CUI_WL_RENAME_H
+#error "a build with several backends compiles the Wayland files with -include cui_wl_rename.h"
+#endif
+#include "cui_dynsym_wayland.h"   /* after the core headers, before the protocols' inline requests */
+#endif
 #include <wayland-client.h>
 #include <wayland-cursor.h>
 #include <wayland-egl.h>
@@ -1372,9 +1382,12 @@ static void cui__wl_destroy(cui__wl *w) {
     free(w);
 }
 
-/* Why there is no window: on stderr, and for cui_app_last_error. */
+/* Why there is no window: on stderr, and for cui_app_last_error. (With several backends the
+ * choice of the next one says it.) */
 static void cui__wl_report(void) {
+#ifndef CUI_PLATFORM_MULTI
     fprintf(stderr, "cui: wayland: %s\n", cui__wl_error);
+#endif
     cui__app_set_error("wayland: %s", cui__wl_error);
 }
 
@@ -1529,6 +1542,9 @@ bool cui__plat_gl_create(cui_app *app, bool vsync) {
     cui__wl *w = cui__wl_of(app);
     cui__egl *e = &w->egl;
     w->unpaced = !vsync;
+#ifdef CUI_PLATFORM_MULTI
+    if (!cui__dyn_load_wayland_egl()) return false;   /* (no libwayland-egl: software) */
+#endif
     if (!cui__wl_egl_load(e)) return false;
     e->display = e->GetPlatformDisplay ? e->GetPlatformDisplay(EGL_PLATFORM_WAYLAND_, w->dpy, NULL) : NULL;
     if (!e->display) e->display = e->GetDisplay(w->dpy);
@@ -1738,3 +1754,8 @@ void cui__plat_placement(cui_app *app, cui_window_placement *out) {
     out->state = w->maximized ? CUI_WINDOW_MAXIMIZED : CUI_WINDOW_NORMAL;
 }
 
+#ifdef CUI_PLATFORM_MULTI
+/* The libraries load; whether a compositor answers is up to cui__plat_init. */
+static bool cui__wl_probe(void) { return cui__dyn_load_wayland(); }
+CUI__PLAT_DEFINE_OPS(cui__wl_probe, cui__plat_x11_window, cui__plat_gpu_frame);
+#endif

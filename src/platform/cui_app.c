@@ -177,11 +177,17 @@ static bool cui__app_known_backdrop(cui_window_backdrop role) {
     return role >= CUI_BACKDROP_NONE && role <= CUI_BACKDROP_POPOVER;
 }
 
-/* desc.backend, in a build with one backend: that one, or the build's own */
+/* desc.backend, in a build with one backend: that one, or the build's own. (A build with
+ * several chooses in cui__plat_init: cui_platform_multi.c.) */
 static bool cui__app_backend_ok(const char *want) {
+#ifdef CUI_PLATFORM_MULTI
+    (void)want;
+    return true;
+#else
     if (!want || !want[0] || !strcmp(want, "auto") || !strcmp(want, cui__plat_name())) return true;
     cui__app_set_error("this build has the %s backend, not %s", cui__plat_name(), want);
     return false;
+#endif
 }
 
 static cui_app *cui__app_create(const cui_app_desc *desc, cui_window_backdrop backdrop, uint8_t opacity, bool opt_in) {
@@ -219,6 +225,7 @@ static cui_app *cui__app_create(const cui_app_desc *desc, cui_window_backdrop ba
         if (p->state != CUI_WINDOW_MAXIMIZED || d->fixed_size) p->state = CUI_WINDOW_NORMAL;
     }
     cui_theme_mode mode = d->theme;
+    /* (with several backends this is -1 until one is chosen: asked again after cui__plat_init) */
     if (d->follow_system_theme) {
         int dark = cui__plat_system_dark();
         if (dark >= 0) mode = dark ? CUI_THEME_DARK : CUI_THEME_LIGHT;
@@ -243,6 +250,14 @@ static cui_app *cui__app_create(const cui_app_desc *desc, cui_window_backdrop ba
         cui_destroy(app->ui);
         free(app);
         return NULL;
+    }
+    if (d->follow_system_theme && !cui__env_is("CUI_THEME", "dark") && !cui__env_is("CUI_THEME", "light")) {
+        int dark = cui__plat_system_dark();
+        cui_theme_mode system = dark > 0 ? CUI_THEME_DARK : dark == 0 ? CUI_THEME_LIGHT : mode;
+        if (system != mode) {
+            cui_set_theme(app->ui, system);
+            d->theme = system;
+        }
     }
 #if CUI__APP_GPU
     /* the platform's GPU renderer (Direct3D 12, Vulkan or Metal), when asked for:

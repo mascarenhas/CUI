@@ -149,4 +149,124 @@ void cui__plat_set_position(cui_app *app, int x, int y);
  * cui__plat_init places the window and cui__plat_show opens it maximized. */
 void cui__plat_placement(cui_app *app, cui_window_placement *out);
 
+/* ---- Several backends in one build (CUI_PLATFORM=linux: Wayland, X11 and headless) ----
+ *
+ * Each backend file defines the hooks above under its own static names and one table of them,
+ * cui__plat_ops_<backend>; cui_platform_multi.c defines the cui__plat_* the shared loop calls,
+ * forwarding to the backend that cui__plat_init chose for the app (see there). A backend file
+ * names itself before it includes this header:
+ *
+ *     #define CUI__PLAT_BACKEND x11
+ *
+ * which, in such a build only, gives its definitions of cui__plat_init, ... (and its own calls
+ * of them) the names cui__x11_plat_init, ..., declared static. A build with one backend is
+ * unchanged: the names stay cui__plat_*. */
+#ifdef CUI_PLATFORM_MULTI
+typedef struct cui__plat_ops {
+    const char *name;                 /* "wayland", "x11", "headless" */
+    /* Cheap and without side effects on the app: whether the backend can be tried here (its
+     * libraries load). False with the reason given to cui__app_set_error. */
+    bool (*probe)(void);
+    /* Opens the window. On failure leaves app->plat NULL, the app's hooks unset and nothing of
+     * the backend's open; its libraries stay loaded. */
+    bool (*init)(cui_app *app);
+    void (*shutdown)(cui_app *app);
+    bool (*gl_create)(cui_app *app, bool vsync);
+    void *(*gl_proc)(const char *name);
+    void (*gl_swap)(cui_app *app);
+    double (*refresh_hz)(cui_app *app);
+    void (*gl_release)(cui_app *app);
+    void (*present)(cui_app *app, const void *bgra, int w, int h, int stride);
+    bool (*present_part)(cui_app *app, const void *bgra, int w, int h, int stride, int x, int y, int pw, int ph);
+    void (*wait)(cui_app *app, double timeout);
+    void (*metrics)(cui_app *app, float *w, float *h, float *scale, int *fb_w, int *fb_h);
+    void (*set_title)(cui_app *app, const char *title);
+    void (*set_size)(cui_app *app, int w, int h);
+    void (*show)(cui_app *app);
+    void *(*native)(cui_app *app);
+    int (*system_dark)(void);
+    void (*maximize)(cui_app *app);
+    void (*minimize)(cui_app *app);
+    void (*restore)(cui_app *app);
+    cui_window_state (*window_state)(cui_app *app);
+    void (*set_position)(cui_app *app, int x, int y);
+    void (*placement)(cui_app *app, cui_window_placement *out);
+    cui_x11_window *(*x11_window)(cui_app *app);           /* NULL: no window to lend the GPU renderer */
+    bool (*gpu_frame)(cui_app *app, int width, int height);   /* NULL: every GPU frame may be drawn */
+} cui__plat_ops;
+
+extern const cui__plat_ops cui__plat_ops_wayland, cui__plat_ops_x11, cui__plat_ops_headless;
+
+#ifdef CUI__PLAT_BACKEND
+#define CUI__PLAT_CAT_(a, b, c) a##b##c
+#define CUI__PLAT_CAT(a, b, c) CUI__PLAT_CAT_(a, b, c)
+#define CUI__PLAT_STR_(x) #x
+#define CUI__PLAT_STR(x) CUI__PLAT_STR_(x)
+#define CUI__PLAT_OWN(name) CUI__PLAT_CAT(cui__, CUI__PLAT_BACKEND, _plat_##name)
+#define cui__plat_init CUI__PLAT_OWN(init)
+#define cui__plat_shutdown CUI__PLAT_OWN(shutdown)
+#define cui__plat_gl_create CUI__PLAT_OWN(gl_create)
+#define cui__plat_gl_proc CUI__PLAT_OWN(gl_proc)
+#define cui__plat_gl_swap CUI__PLAT_OWN(gl_swap)
+#define cui__plat_refresh_hz CUI__PLAT_OWN(refresh_hz)
+#define cui__plat_gl_release CUI__PLAT_OWN(gl_release)
+#define cui__plat_present CUI__PLAT_OWN(present)
+#define cui__plat_present_part CUI__PLAT_OWN(present_part)
+#define cui__plat_wait CUI__PLAT_OWN(wait)
+#define cui__plat_metrics CUI__PLAT_OWN(metrics)
+#define cui__plat_set_title CUI__PLAT_OWN(set_title)
+#define cui__plat_set_size CUI__PLAT_OWN(set_size)
+#define cui__plat_show CUI__PLAT_OWN(show)
+#define cui__plat_native CUI__PLAT_OWN(native)
+#define cui__plat_name CUI__PLAT_OWN(name)
+#define cui__plat_now CUI__PLAT_OWN(now)
+#define cui__plat_system_dark CUI__PLAT_OWN(system_dark)
+#define cui__plat_maximize CUI__PLAT_OWN(maximize)
+#define cui__plat_minimize CUI__PLAT_OWN(minimize)
+#define cui__plat_restore CUI__PLAT_OWN(restore)
+#define cui__plat_window_state CUI__PLAT_OWN(window_state)
+#define cui__plat_set_position CUI__PLAT_OWN(set_position)
+#define cui__plat_placement CUI__PLAT_OWN(placement)
+#define cui__plat_x11_window CUI__PLAT_OWN(x11_window)
+#define cui__plat_gpu_frame CUI__PLAT_OWN(gpu_frame)
+#define CUI__PLAT_STATIC static __attribute__((unused))
+CUI__PLAT_STATIC bool cui__plat_init(cui_app *app);
+CUI__PLAT_STATIC void cui__plat_shutdown(cui_app *app);
+CUI__PLAT_STATIC bool cui__plat_gl_create(cui_app *app, bool vsync);
+CUI__PLAT_STATIC void *cui__plat_gl_proc(const char *name);
+CUI__PLAT_STATIC void cui__plat_gl_swap(cui_app *app);
+CUI__PLAT_STATIC double cui__plat_refresh_hz(cui_app *app);
+CUI__PLAT_STATIC void cui__plat_gl_release(cui_app *app);
+CUI__PLAT_STATIC void cui__plat_present(cui_app *app, const void *bgra, int w, int h, int stride);
+CUI__PLAT_STATIC bool cui__plat_present_part(cui_app *app, const void *bgra, int w, int h, int stride, int x, int y, int pw, int ph);
+CUI__PLAT_STATIC void cui__plat_wait(cui_app *app, double timeout);
+CUI__PLAT_STATIC void cui__plat_metrics(cui_app *app, float *w, float *h, float *scale, int *fb_w, int *fb_h);
+CUI__PLAT_STATIC void cui__plat_set_title(cui_app *app, const char *title);
+CUI__PLAT_STATIC void cui__plat_set_size(cui_app *app, int w, int h);
+CUI__PLAT_STATIC void cui__plat_show(cui_app *app);
+CUI__PLAT_STATIC void *cui__plat_native(cui_app *app);
+CUI__PLAT_STATIC const char *cui__plat_name(void);
+CUI__PLAT_STATIC double cui__plat_now(void);
+CUI__PLAT_STATIC int cui__plat_system_dark(void);
+CUI__PLAT_STATIC void cui__plat_maximize(cui_app *app);
+CUI__PLAT_STATIC void cui__plat_minimize(cui_app *app);
+CUI__PLAT_STATIC void cui__plat_restore(cui_app *app);
+CUI__PLAT_STATIC cui_window_state cui__plat_window_state(cui_app *app);
+CUI__PLAT_STATIC void cui__plat_set_position(cui_app *app, int x, int y);
+CUI__PLAT_STATIC void cui__plat_placement(cui_app *app, cui_window_placement *out);
+/* (x11_window and gpu_frame are optional: renamed, as only some backends define them) */
+
+/* The backend's table, at the end of its file: its probe, its window for the GPU renderer and
+ * its GPU frame gate (or NULL). */
+#define CUI__PLAT_DEFINE_OPS(probe_fn, x11_window_fn, gpu_frame_fn) \
+    const cui__plat_ops CUI__PLAT_CAT(cui__plat_ops_, CUI__PLAT_BACKEND, ) = { \
+        CUI__PLAT_STR(CUI__PLAT_BACKEND), probe_fn, cui__plat_init, cui__plat_shutdown, \
+        cui__plat_gl_create, cui__plat_gl_proc, cui__plat_gl_swap, cui__plat_refresh_hz, cui__plat_gl_release, \
+        cui__plat_present, cui__plat_present_part, cui__plat_wait, cui__plat_metrics, cui__plat_set_title, \
+        cui__plat_set_size, cui__plat_show, cui__plat_native, cui__plat_system_dark, cui__plat_maximize, \
+        cui__plat_minimize, cui__plat_restore, cui__plat_window_state, cui__plat_set_position, \
+        cui__plat_placement, x11_window_fn, gpu_frame_fn }
+#endif
+#endif
+
 #endif

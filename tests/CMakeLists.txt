@@ -120,8 +120,8 @@ if(CUI_WITH_APP)
 
     add_executable(cui_test_app_screenshot test_app_screenshot.c)
     target_link_libraries(cui_test_app_screenshot PRIVATE cui::cui)
-    if(CUI_BACKEND STREQUAL "headless")
-        target_compile_definitions(cui_test_app_screenshot PRIVATE CUI_TEST_HEADLESS)   # needs no display
+    if(CUI_BACKEND STREQUAL "headless" OR CUI_BACKEND STREQUAL "linux")
+        target_compile_definitions(cui_test_app_screenshot PRIVATE CUI_TEST_HEADLESS)   # needs no display (linux: headless without one)
     elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT DEFINED ENV{DISPLAY} AND NOT DEFINED ENV{WAYLAND_DISPLAY})
         find_program(CUI_XVFB_RUN xvfb-run)
     endif()
@@ -133,7 +133,7 @@ if(CUI_WITH_APP)
     set_tests_properties(cui_test_app_screenshot PROPERTIES SKIP_RETURN_CODE 77)
 
     if(CUI_BACKEND MATCHES "^(win32|x11)$" OR
-       (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CUI_BACKEND MATCHES "^(wayland|sdl2|sdl3|glfw)$"))
+       (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CUI_BACKEND MATCHES "^(wayland|linux|sdl2|sdl3|glfw)$"))
         add_executable(cui_test_app_events test_app_events.c)
         target_link_libraries(cui_test_app_events PRIVATE cui::cui)
         string(TOUPPER "${CUI_BACKEND}" events_backend)
@@ -142,6 +142,8 @@ if(CUI_WITH_APP)
             target_include_directories(cui_test_app_events PRIVATE ${CUI_WL_GEN} ${CUI_WL_INCLUDE_DIRS})
         elseif(CUI_BACKEND STREQUAL "x11")
             target_include_directories(cui_test_app_events PRIVATE ${X11_INCLUDE_DIR})
+        elseif(CUI_BACKEND STREQUAL "linux")
+            target_link_libraries(cui_test_app_events PRIVATE ${CMAKE_DL_LIBS})
         endif()
         if(CUI_XVFB_RUN AND NOT CUI_BACKEND STREQUAL "wayland")
             # -noreset: the test closes its first window before it opens the second, and Xvfb

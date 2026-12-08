@@ -7,6 +7,7 @@
  * event loop (cui_app_poll_*) there is no descriptor: the host waits for the time.
  *
  * File dialogs and opening URLs stay in cui_dialogs.c, as for the other backends. */
+#define CUI__PLAT_BACKEND headless   /* (its names in a build with several backends: cui_platform.h) */
 #include "cui_platform.h"
 #include <errno.h>
 #include <poll.h>
@@ -205,3 +206,8 @@ void cui__plat_placement(cui_app *app, cui_window_placement *out) {
                      (hl->state == CUI_WINDOW_MINIMIZED && hl->before_min == CUI_WINDOW_MAXIMIZED);
     out->state = maximized ? CUI_WINDOW_MAXIMIZED : CUI_WINDOW_NORMAL;
 }
+
+#ifdef CUI_PLATFORM_MULTI
+static bool cui__hl_probe(void) { return true; }
+CUI__PLAT_DEFINE_OPS(cui__hl_probe, NULL, NULL);
+#endif

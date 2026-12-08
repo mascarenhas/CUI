@@ -1,6 +1,8 @@
 /* X11 backend (Linux, BSD). Uses Xlib for windows and input, XIM for text
  * input with the candidate window at the caret, GLX (loaded at runtime) for
- * OpenGL and XPutImage for the software renderer. Links only against libX11. */
+ * OpenGL and XPutImage for the software renderer. Links only against libX11; in a build with
+ * several backends (CUI_PLATFORM=linux) it loads libX11 with dlopen instead (cui_dynsym.c). */
+#define CUI__PLAT_BACKEND x11   /* (its names in a build with several backends: cui_platform.h) */
 #include "cui_platform.h"
 
 #include <X11/Xlib.h>
@@ -9,6 +11,9 @@
 #include <X11/keysym.h>
 #include <X11/cursorfont.h>
 #include <X11/Xresource.h>
+#ifdef CUI_PLATFORM_MULTI
+#include "cui_dynsym_x11.h"   /* after the Xlib headers: every Xlib call through the table */
+#endif
 #include <dlfcn.h>
 #include <errno.h>
 #include <locale.h>
@@ -1185,3 +1190,9 @@ void cui__plat_placement(cui_app *app, cui_window_placement *out) {
     out->has_position = x->normal_pos_known;
     out->state = maximized ? CUI_WINDOW_MAXIMIZED : CUI_WINDOW_NORMAL;
 }
+
+#ifdef CUI_PLATFORM_MULTI
+/* libX11 loads; whether a display answers is up to cui__plat_init. */
+static bool cui__x11_probe(void) { return cui__dyn_load_x11(); }
+CUI__PLAT_DEFINE_OPS(cui__x11_probe, cui__plat_x11_window, NULL);
+#endif
