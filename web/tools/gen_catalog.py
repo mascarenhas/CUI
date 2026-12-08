@@ -546,7 +546,9 @@ def parse_decl(decl):
     fp = re.match(r"^(.*?)\(\s*\*\s*(\w+)\s*\)\s*\((.*)\)$", decl)
     if fp:
         return [(fp.group(2), f"{fp.group(1).strip()} (*)({fp.group(3).strip()})")]
-    m = re.match(r"^((?:(?:const|unsigned|signed|struct|enum|volatile)\s+)*\w+(?:\s+const\b)?)\s*(.+)$", decl)
+    # The base type must end at a space or '*': otherwise a bare `unsigned` or
+    # `signed` (implicit int) lets `\w+` take part of the name (`unsigned flags`).
+    m = re.match(r"^((?:(?:const|unsigned|signed|struct|enum|volatile)\s+)*\w+(?:\s+const\b)?)(?=[\s*])\s*(.+)$", decl)
     if not m: return []
     base, rest = m.group(1).strip(), m.group(2)
     out = []
