@@ -2,18 +2,21 @@
  * without a display, build hosts and screenshots (CUI_SCREENSHOT). Select it with
  * -DCUI_PLATFORM=headless (Linux and the BSDs). Frames are drawn by the software
  * renderer into memory; cui_app_screenshot reads them back. No input ever arrives,
- * so waiting "for the next event" waits a short while instead of forever.
+ * so waiting "for the next event" waits a short while instead of forever, unless
+ * someone holds a waker (cui_app_waker_acquire) to end the wait. In the host's
+ * event loop (cui_app_poll_*) there is no descriptor: the host waits for the time.
  *
  * File dialogs and opening URLs stay in cui_dialogs.c, as for the other backends. */
 #include "cui_platform.h"
 #include <errno.h>
+#include <poll.h>
 #include <time.h>
 
 #if !defined(__linux__) && !defined(__FreeBSD__) && !defined(__NetBSD__) && !defined(__OpenBSD__) && !defined(__DragonFly__)
 #error "the headless backend is for Linux and the BSDs"
 #endif
 
-#define CUI__HEADLESS_IDLE_WAIT 0.05   /* seconds: what a wait with no timeout sleeps */
+#define CUI__HEADLESS_IDLE_WAIT 0.05   /* seconds: what a wait with no timeout sleeps when nothing can wake it */
 
 /* The largest side of a frame, in physical pixels. Window sides are kept at most
  * CUI__HEADLESS_MAX_PX / scale logical pixels, so the physical side (size times scale,
@@ -56,6 +59,21 @@ static int cui__headless_side(int side, float scale) {
     return side > most ? most : side;
 }
 
+/* In the host's event loop: nothing to watch and no timers of its own, so the host waits for
+ * the frame's time (or for a wake of its own). */
+static int cui__headless_poll_prepare(cui_app *app, int *fd, unsigned *events, double *deadline) {
+    (void)app;
+    *fd = -1;
+    *events = 0;
+    *deadline = -1;
+    return 0;
+}
+
+static int cui__headless_poll_dispatch(cui_app *app, bool armed, unsigned fired) {
+    (void)app; (void)armed; (void)fired;
+    return 0;   /* no event ever comes */
+}
+
 bool cui__plat_init(cui_app *app) {
     cui__headless *h = calloc(1, sizeof *h);
     if (!h) return false;
@@ -72,6 +90,9 @@ bool cui__plat_init(cui_app *app) {
         if (pl->state == CUI_WINDOW_MAXIMIZED) h->state = CUI_WINDOW_MAXIMIZED;
     }
     app->plat = h;
+    app->poll.prepare = cui__headless_poll_prepare;
+    app->poll.dispatch = cui__headless_poll_dispatch;
+    app->waker = cui__app_waker_new();
     return true;
 }
 
@@ -100,9 +121,25 @@ bool cui__plat_present_part(cui_app *app, const void *bgra, int w, int h, int st
 }
 
 void cui__plat_wait(cui_app *app, double timeout) {
-    (void)app;
-    if (timeout < 0) timeout = CUI__HEADLESS_IDLE_WAIT;   /* no event can come: do not wait forever */
-    if (timeout <= 0) return;
+    /* no event can come: without a waker held to end it, do not wait forever */
+    if (timeout < 0 && !cui__app_waker_held(app)) timeout = CUI__HEADLESS_IDLE_WAIT;
+    if (timeout == 0) return;
+    int fd = cui__app_wake_fd(app);
+    if (fd >= 0) {
+        double until = timeout > 0 ? cui__plat_now() + timeout : 0;
+        for (;;) {
+            int ms = -1;
+            if (timeout > 0) {
+                double left = until - cui__plat_now();
+                if (left <= 0) return;
+                ms = left > 3600 ? 3600000 : (int)(left * 1000.0 + 0.999);
+            }
+            struct pollfd p = { fd, POLLIN, 0 };
+            int r = poll(&p, 1, ms);
+            if (r > 0) { cui__app_wake_drain(app); return; }
+            if (r == 0 || errno != EINTR) return;   /* (resume after a signal) */
+        }
+    }
     struct timespec ts;
     ts.tv_sec = (time_t)timeout;
     ts.tv_nsec = (long)((timeout - (double)ts.tv_sec) * 1e9);

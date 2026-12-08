@@ -28,6 +28,29 @@ cui_app_destroy(app);
 
 `cui_app_frame` shows the previous frame, waits until there is something to do, and starts the next one. It returns false once the window is closed, or on macOS when the app is quit from its menu, with Cmd-Q, from the Dock or by AppleScript, so the code after the loop always runs. The callback form also gives smooth live resizing on Windows and macOS: the content keeps redrawing while the user drags the window's edge. A loop gets the same with `cui_app_set_live_frame(app, frame, user)`: while the system holds the loop, CUI begins a frame, calls `frame` and presents it. Pass the function your loop calls to build its components. Live frames are ordinary frames, so a component `frame` leaves out loses its state (a scroll position, a text cursor) after a few seconds of dragging. `cui_app_frame` called from `frame` starts no frame, and `frame` must not destroy the app. `NULL` shows the last frame again.
 
+### Waking the app, and waiting in your own event loop
+
+A worker thread with news for the UI ends the app's wait with a waker: `cui_app_waker_acquire(app)` on the window thread returns a reference, `cui_app_waker_wake` from any thread ends a wait in `cui_app_frame` (the next frame begins), and `cui_app_waker_release` drops the reference, which stays safe to wake after `cui_app_destroy`. `cui_app_wake(app)` does the same while the app exists. X11, Wayland, headless and Windows have wakers; on macOS `cui_app_wake` posts an application-defined event.
+
+`cui_app_frame` is `cui_app_frame_present`, `cui_app_frame_wait` and `cui_app_frame_begin` in a row; `cui_app_frame_wait(app, cap)` waits at most `cap` seconds at a time. A program with an event loop of its own (libuv, GLib, an engine) waits there instead, on X11, Wayland and headless (`cui_app_poll_supported`): `cui_app_poll_prepare` says what to wait for (a descriptor and its directions, a timeout), and `cui_app_poll_dispatch` takes what happened, delivers the events and says whether the frame begins or the program waits again. A prepared wait is used once: end it with one dispatch, or with `cui_app_poll_cancel` when the program stops waiting for another reason; any other call on the app cancels it too, and the program prepares again.
+
+```c
+cui_app_frame_present(app);
+for (;;) {
+    cui_app_poll p;
+    unsigned fired = 0;
+    int st = cui_app_poll_prepare(app, &p);
+    if (st == CUI_APP_POLL_WAIT) fired = my_loop_wait(p.fd, p.events, p.timeout);   /* CUI_APP_POLL_* bits */
+    if (st != CUI_APP_POLL_STOPPED) st = cui_app_poll_dispatch(app, fired);
+    if (st == CUI_APP_POLL_STOPPED) break;
+    if (st == CUI_APP_POLL_BEGIN) { cui_app_frame_begin(app); /* components */ cui_app_frame_present(app); }
+}
+```
+
+Report an error or a hangup on the descriptor as `CUI_APP_POLL_ERROR`: the connection to the window system is gone, so dispatch answers `CUI_APP_POLL_STOPPED` without reading it again and `cui_app_last_error` says why. The same happens when `cui_app_frame_wait` finds the connection closed. From then on the app's window calls do nothing and frames are not presented; `cui_app_destroy` releases the app without the connection.
+
+`cui_app_desc.backend` names the window backend to use (`cui_app_backend`'s names); a build without it fails to create the app, and `cui_app_last_error` says why.
+
 `cui_app_desc` sets up the window. Every field is optional:
 
 | Field | Meaning |

@@ -30,6 +30,7 @@ struct cui_app {
     bool running;
     bool intercept_close;      /* cui_app_set_intercept_close: a close request sets close_requested */
     bool close_requested;
+    bool lost;                /* the window system's connection failed: nothing touches it again */
     bool in_frame;
     bool presented_once;
     bool force_present;       /* software: the window needs the whole picture again (exposed, resized) */
@@ -52,7 +53,57 @@ struct cui_app {
     int screenshot_frames;
     int frames;
     cui_window_placement placement;   /* the copy desc.placement points to, when one was given */
+    /* Waiting in the host's event loop (cui_app_poll_*). A backend that can sets the hooks in
+     * cui__plat_init; NULL means it cannot. */
+    struct {
+        /* What to wait on (*fd, CUI_APP_POLL_* bits in *events), and the cui__plat_now time the
+         * backend's own timers are due (a key repeat, a retry) in *deadline, or -1. Returns 0 when
+         * the wait is armed, 1 when events are already queued (nothing armed: dispatch at once),
+         * -1 when the connection is gone. Hands no event to the UI context. */
+        int (*prepare)(cui_app *app, int *fd, unsigned *events, double *deadline);
+        /* armed: ends that wait with what fired (0: the time is up, or the host woke). Not armed:
+         * takes in what is there, without waiting. Returns how many events came for the app, or
+         * -1 when the connection is gone. CUI_APP_POLL_ERROR in fired means the descriptor
+         * failed or hung up: the backend ends any armed wait, reads nothing more from the
+         * connection than that, and returns cui__app_lost. */
+        int (*dispatch)(cui_app *app, bool armed, unsigned fired);
+        void (*cancel)(cui_app *app);   /* optional: ends an armed wait without reading */
+        bool armed;                     /* prepare armed a wait that neither dispatch nor cancel ended */
+        int fd;                         /* the descriptor that wait watches, or -1 */
+        bool planned;                   /* the wait for the next frame is worked out (once per frame) */
+        bool animating;                 /* the next frame is paced: input does not start it early */
+        double until;                   /* when it is due (cui__plat_now), or < 0: when input comes */
+    } poll;
+    struct cui_app_waker *waker;        /* the app's own reference; NULL when nothing can wake it */
+    void (*wake)(cui_app *app);         /* a backend without a waker: ends its wait, from any thread */
 };
+
+/* The object behind cui_app_waker: the app holds one reference, each cui_app_waker_acquire
+ * another, and the last release frees it, so a wake after cui_app_destroy is harmless. */
+struct cui_app_waker {
+    long refs;                                  /* atomic */
+    void (*signal)(struct cui_app_waker *w);    /* any thread */
+    void (*free)(struct cui_app_waker *w);      /* when the last reference goes */
+    int rfd, wfd;                               /* POSIX: an eventfd (rfd == wfd) or a pipe, nonblocking */
+    void *handle;                               /* Win32: an auto-reset event */
+};
+
+/* What cui_app_last_error reports, for a backend's cui__plat_init that fails. */
+void cui__app_set_error(const char *fmt, ...);
+/* The window system's connection failed (why: for cui_app_last_error, after the backend's
+ * name). The app stops, its window calls do nothing from then on, and cui__plat_shutdown
+ * releases only what needs no connection. Returns -1, a poll dispatch's answer. */
+int cui__app_lost(cui_app *app, const char *why);
+/* True while someone besides the app holds a waker reference (cui_app_waker_acquire). */
+bool cui__app_waker_held(cui_app *app);
+#if !defined(_WIN32)
+/* For POSIX backends: a waker on an eventfd (Linux) or a pipe, NULL when none can be made;
+ * the descriptor their waits watch for reading, or -1; and reading the wakes off it (true when
+ * one came). Only the waker's own descriptor is ever read. */
+struct cui_app_waker *cui__app_waker_new(void);
+int cui__app_wake_fd(cui_app *app);
+bool cui__app_wake_drain(cui_app *app);
+#endif
 
 /* Implemented by each backend. */
 bool cui__plat_init(cui_app *app);

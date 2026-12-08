@@ -974,6 +974,22 @@ static bool cui__win32_wants_composition(const cui_app *app) {
          (app->desc.renderer != CUI_RENDERER_OPENGL && (!renderer || strcmp(renderer, "opengl"))));
 }
 
+/* cui_app_waker: an auto-reset event that cui__plat_wait waits on with the window's messages. */
+static void cui__win32_waker_signal(cui_app_waker *wk) { SetEvent((HANDLE)wk->handle); }
+static void cui__win32_waker_free(cui_app_waker *wk) { CloseHandle((HANDLE)wk->handle); free(wk); }
+
+static cui_app_waker *cui__win32_waker_new(void) {
+    cui_app_waker *wk = calloc(1, sizeof *wk);
+    if (!wk) return NULL;
+    wk->handle = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!wk->handle) { free(wk); return NULL; }
+    wk->refs = 1;
+    wk->rfd = wk->wfd = -1;
+    wk->signal = cui__win32_waker_signal;
+    wk->free = cui__win32_waker_free;
+    return wk;
+}
+
 bool cui__plat_init(cui_app *app) {
     cui__win32_dpi_awareness();
     cui__win32 *w = calloc(1, sizeof *w);
@@ -1078,6 +1094,7 @@ bool cui__plat_init(cui_app *app) {
     cui_set_platform(app->ui, &pi);
     app->backdrop.apply = cui__win32_set_backdrop;
     app->set_custom_title_bar = cui__win32_set_custom_title_bar;
+    app->waker = cui__win32_waker_new();
     return true;
 }
 
@@ -1457,10 +1474,14 @@ void cui__plat_wait(cui_app *app, double timeout) {
         }
         LARGE_INTEGER due;
         due.QuadPart = -(LONGLONG)(timeout * 1e7);   /* relative, in 100 ns */
-        if (timeout > 0 && w->timer && SetWaitableTimer(w->timer, &due, 0, NULL, NULL, FALSE))
-            MsgWaitForMultipleObjectsEx(1, &w->timer, INFINITE, mask, MWMO_INPUTAVAILABLE);
-        else
-            MsgWaitForMultipleObjectsEx(0, NULL, timeout < 0 ? INFINITE : (DWORD)(timeout * 1000.0 + 0.5), mask, MWMO_INPUTAVAILABLE);
+        /* the timer (when the wait has a time) and the waker's event (when there is one) */
+        HANDLE handles[2];
+        DWORD count = 0;
+        bool timed = timeout > 0 && w->timer && SetWaitableTimer(w->timer, &due, 0, NULL, NULL, FALSE);
+        if (timed) handles[count++] = w->timer;
+        if (app->waker) handles[count++] = (HANDLE)app->waker->handle;
+        DWORD ms = timed || timeout < 0 ? INFINITE : (DWORD)(timeout * 1000.0 + 0.5);
+        MsgWaitForMultipleObjectsEx(count, count ? handles : NULL, ms, mask, MWMO_INPUTAVAILABLE);
     }
     MSG msg;
     while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {

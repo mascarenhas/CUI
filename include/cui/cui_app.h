@@ -111,6 +111,10 @@ typedef struct cui_app_desc {
      * bar stays and cui_title_bar is a bar without window buttons.
      * Default: the system's title bar. */
     bool custom_title_bar;
+    /* The window backend, by its cui_app_backend name ("x11", "wayland", "headless", ...).
+     * NULL, "" or "auto": the build's own. A backend the build does not have makes
+     * cui_app_create return NULL, and cui_app_last_error says why. */
+    const char *backend;
 } cui_app_desc;
 
 CUI_API cui_app *cui_app_create(const cui_app_desc *desc);
@@ -128,6 +132,87 @@ CUI_API void cui_app_destroy(cui_app *app);
  * called. */
 CUI_API bool cui_app_frame(cui_app *app);
 CUI_API cui_ctx *cui_app_ui(cui_app *app);
+
+/* cui_app_frame in three steps, for an app that waits in an event loop of its own. When a frame
+ * is open, cui_app_frame(app) is cui_app_frame_present(app), cui_app_frame_wait(app, -1) and
+ * cui_app_frame_begin(app); before the first frame it skips the first step. */
+/* Ends the open frame, if any, and shows it. False once the window was closed or cui_app_quit
+ * was called. */
+CUI_API bool cui_app_frame_present(cui_app *app);
+/* Waits until the next frame is due, as cui_app_frame does: until input or a wakeup when idle,
+ * one display period after the last frame began when animating. Each wait inside lasts at most
+ * cap seconds (< 0: no limit), so the app can do work of its own in between: an idle wait cut
+ * short returns as a due frame would. False once the window was closed or cui_app_quit was
+ * called. */
+CUI_API bool cui_app_frame_wait(cui_app *app, double cap);
+/* Begins the next frame, after which the components run. */
+CUI_API void cui_app_frame_begin(cui_app *app);
+
+/* Waiting in the host's event loop instead (X11, Wayland, headless: see cui_app_poll_supported).
+ * The host asks what to wait for, waits in its own loop, and hands back what happened:
+ *
+ *     cui_app_frame_present(app);
+ *     for (;;) {
+ *         cui_app_poll p;
+ *         unsigned fired = 0;
+ *         int st = cui_app_poll_prepare(app, &p);
+ *         if (st == CUI_APP_POLL_WAIT) fired = <wait for p.events on p.fd, at most p.timeout s>;
+ *         if (st != CUI_APP_POLL_STOPPED) st = cui_app_poll_dispatch(app, fired);
+ *         if (st == CUI_APP_POLL_STOPPED) <the app ends>;
+ *         if (st == CUI_APP_POLL_BEGIN) { cui_app_frame_begin(app); <components>; break; }
+ *     }
+ *
+ * A WAIT is used once: end it with one cui_app_poll_dispatch, or with cui_app_poll_cancel when
+ * the host stops waiting for another reason (an error, a cancelled task). Any other call on the
+ * app in between (cui_app_set_title, cui_app_screenshot, ...) cancels it as well, because it may
+ * read the connection: the host must then stop waiting and prepare again. A dispatch after a
+ * cancel is harmless. Events reach the UI context, and its input hooks run, only during
+ * cui_app_poll_dispatch; cui_app_poll_prepare never runs app code. */
+typedef struct cui_app_poll {
+    int fd;            /* the descriptor to wait on, or -1: wait for the timeout only */
+    unsigned events;   /* CUI_APP_POLL_READABLE, and CUI_APP_POLL_WRITABLE while output waits to be sent */
+    double timeout;    /* seconds until the next frame is due; < 0: no limit */
+} cui_app_poll;
+enum {   /* cui_app_poll.events, and what fired for cui_app_poll_dispatch: CUI's bits, not poll(2)'s */
+    CUI_APP_POLL_READABLE = 1,
+    CUI_APP_POLL_WRITABLE = 2,
+    CUI_APP_POLL_ERROR = 4     /* the descriptor reported an error or a hangup: the connection is
+                                * gone. Dispatch ends the wait, answers CUI_APP_POLL_STOPPED and
+                                * cui_app_last_error says why; the app's window calls then do
+                                * nothing, and cui_app_destroy releases it without the connection */
+};
+enum {   /* what cui_app_poll_prepare and cui_app_poll_dispatch return */
+    CUI_APP_POLL_STOPPED = -1,   /* the window was closed, cui_app_quit was called or the connection is gone */
+    CUI_APP_POLL_BEGIN = 0,      /* prepare: dispatch now with nothing fired; dispatch: begin the frame */
+    CUI_APP_POLL_WAIT = 1        /* prepare: wait as told, then dispatch; dispatch: prepare again */
+};
+/* True when the backend can wait in the host's loop: X11 and Wayland with the connection's
+ * descriptor, headless (fd -1, nothing can arrive) with time alone. Elsewhere prepare answers
+ * with fd -1 and timeouts of at most 50 ms, and dispatch looks for events each time. */
+CUI_API bool cui_app_poll_supported(cui_app *app);
+CUI_API int cui_app_poll_prepare(cui_app *app, cui_app_poll *out);
+CUI_API int cui_app_poll_dispatch(cui_app *app, unsigned fired);
+CUI_API void cui_app_poll_cancel(cui_app *app);
+
+/* Waking the app from another thread, e.g. when a worker has news for the UI: a wait in
+ * cui_app_frame or cui_app_frame_wait ends and the next frame begins. (A host waiting in its own
+ * loop wakes that loop.) X11, Wayland, headless and Win32 have wakers; elsewhere
+ * cui_app_waker_acquire returns NULL. */
+typedef struct cui_app_waker cui_app_waker;
+/* On the window thread. The reference stays valid after cui_app_destroy, when waking it does
+ * nothing. */
+CUI_API cui_app_waker *cui_app_waker_acquire(cui_app *app);
+/* Any thread. A wake before the wait is kept, and many become one. On X11, Wayland and
+ * headless it is a single write(2), safe in a signal handler. */
+CUI_API void cui_app_waker_wake(cui_app_waker *waker);
+/* Any thread; ends the reference. */
+CUI_API void cui_app_waker_release(cui_app_waker *waker);
+/* As cui_app_waker_wake, from any thread while the caller knows the app exists; on macOS it
+ * posts an application-defined event. */
+CUI_API void cui_app_wake(cui_app *app);
+/* Why the last cui_app_create (or cui_app_create_with_backdrop) returned NULL; "" when it
+ * succeeded. Not synchronized across threads. */
+CUI_API const char *cui_app_last_error(void);
 
 /* Creates the app, calls frame() until the window closes, destroys it. */
 CUI_API int cui_app_run(const cui_app_desc *desc, void (*frame)(cui_ctx *ui, void *user), void *user);
@@ -220,7 +305,7 @@ CUI_API void cui_app_follow_system_theme(cui_app *app, bool follow);
 CUI_API bool cui_app_is_software(cui_app *app);
 /* HWND, NSWindow*, X11 Window (cast to uintptr_t), SDL_Window* or GLFWwindow*. */
 CUI_API void *cui_app_native_window(cui_app *app);
-/* Name of the active backend: "win32", "cocoa", "x11", "sdl2", "glfw". */
+/* Name of the active backend: "win32", "cocoa", "x11", "wayland", "headless", "sdl2", "glfw". */
 CUI_API const char *cui_app_backend(cui_app *app);
 
 /* Native file dialogs. Blocking; returns true and writes the chosen path
