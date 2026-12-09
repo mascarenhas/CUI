@@ -91,7 +91,17 @@ typedef struct cui__sw_pool {
     int asked;     /* threads wanted when it was made */
 } cui__sw_pool;
 
+/* Shadow falloff 0.5 * (1 - erf(z)) over the z a shadow uses (-4 to 2.8, outside it the
+ * value is 1 or ignored), as a table read with linear interpolation: within 2e-6 of the
+ * formula, so at most a rare one-step difference in a pixel, at a fraction of the cost.
+ * Each renderer fills its own table when it is created, so renderers on different threads
+ * share nothing. */
+#define CUI__SHADOW_N 1024
+#define CUI__SHADOW_Z0 (-4.0f)
+#define CUI__SHADOW_Z1 2.8f
+
 struct cui_sw_renderer {
+    float shadow_lut[CUI__SHADOW_N + 2];
     cui__sw_tex *tex;
     int tex_count, tex_cap;
     int threads;
@@ -205,12 +215,12 @@ static int cui__cpu_count(void) {
 #endif
 }
 
-static void cui__shadow_lut_init(void);
+static void cui__shadow_lut_init(float *lut);
 
 cui_sw_renderer *cui_sw_create(void) {
     cui_sw_renderer *r = calloc(1, sizeof *r);
     if (!r) return NULL;
-    cui__shadow_lut_init();
+    cui__shadow_lut_init(r->shadow_lut);
     int n = cui__cpu_count();
     r->threads = n > 8 ? 8 : (n < 1 ? 1 : n);
     return r;
@@ -301,27 +311,19 @@ static inline float cui__sw_bayer(float u, float v) {
     return ((float)m + 0.5f) / 64.0f;
 }
 
-/* Shadow falloff 0.5 * (1 - erf(z)) over the z a shadow uses (-4 to 2.8, outside it the
- * value is 1 or ignored), as a table read with linear interpolation: within 2e-6 of the
- * formula, so at most a rare one-step difference in a pixel, at a fraction of the cost. */
-#define CUI__SHADOW_N 1024
-#define CUI__SHADOW_Z0 (-4.0f)
-#define CUI__SHADOW_Z1 2.8f
-static float cui__shadow_lut[CUI__SHADOW_N + 2];
-static void cui__shadow_lut_init(void) {
-    if (cui__shadow_lut[0] != 0) return;
-    for (int i = CUI__SHADOW_N + 1; i >= 0; i--) {   /* entry 0 last: it marks the table done */
+static void cui__shadow_lut_init(float *lut) {
+    for (int i = 0; i <= CUI__SHADOW_N + 1; i++) {
         float z = CUI__SHADOW_Z0 + (CUI__SHADOW_Z1 - CUI__SHADOW_Z0) * (float)i / CUI__SHADOW_N;
-        cui__shadow_lut[i] = 0.5f * (1.0f - cui__erf(z));
+        lut[i] = 0.5f * (1.0f - cui__erf(z));
     }
 }
-static inline float cui__shadow_falloff(float z) {
+static inline float cui__shadow_falloff(const float *lut, float z) {
     if (z <= CUI__SHADOW_Z0) return 1.0f;
     float f = (z - CUI__SHADOW_Z0) * ((float)CUI__SHADOW_N / (CUI__SHADOW_Z1 - CUI__SHADOW_Z0));
     int i = (int)f;
-    if (i >= CUI__SHADOW_N) return cui__shadow_lut[CUI__SHADOW_N];
+    if (i >= CUI__SHADOW_N) return lut[CUI__SHADOW_N];
     float t = f - (float)i;
-    return cui__shadow_lut[i] + (cui__shadow_lut[i + 1] - cui__shadow_lut[i]) * t;
+    return lut[i] + (lut[i + 1] - lut[i]) * t;
 }
 
 typedef struct { float r, g, b, a; } cui__px;  /* premultiplied */
@@ -497,7 +499,7 @@ static void cui__raster_tri(const cui__sw_job *job, const cui_vertex *a, const c
                     float sigma = bw > 0.01f ? bw : 0.01f;
                     float z = d / (sigma * 1.41421356f);
                     if (z > CUI__SHADOW_Z1) continue;
-                    float al = ca * cui__shadow_falloff(z);
+                    float al = ca * cui__shadow_falloff(job->r->shadow_lut, z);
                     o.r = cr * al; o.g = cg * al; o.b = cb * al; o.a = al;
                 } else if (mode == CUI_SHADE_DITHER) {
                     /* color alpha is the density, border the floor, border color the dot */
@@ -648,7 +650,7 @@ static bool cui__raster_quad(const cui__sw_job *job, const cui_vertex *v0, const
                 float sigma = bw > 0.01f ? bw : 0.01f;
                 float z = d / (sigma * 1.41421356f);
                 if (z > 2.8f) continue;
-                float al = ca * cui__shadow_falloff(z);
+                float al = ca * cui__shadow_falloff(job->r->shadow_lut, z);
                 o.r = cr * al; o.g = cg * al; o.b = cb * al; o.a = al;
             } else {
                 float d = cui__sd_rrect(lx, ly, hw, hh, v0->r_tl, v0->r_tr, v0->r_br, v0->r_bl);

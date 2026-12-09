@@ -670,6 +670,7 @@ struct cui_ctx {
     uint8_t *atlas; int atlas_w, atlas_h;
     int pack_x, pack_y, pack_row_h;
     bool atlas_dirty; int dirty_x0, dirty_y0, dirty_x1, dirty_y1;
+    uint8_t gamma_lut[256]; bool gamma_ready;   /* glyph coverage gamma, filled on first use */
     bool atlas_reset_pending;
     cui_texture atlas_tex;
     int atlas_tex_w, atlas_tex_h;

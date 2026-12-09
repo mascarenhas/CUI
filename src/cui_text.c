@@ -784,9 +784,6 @@ void cui__text_intrinsics(cui_ctx *ui, cui_font font, float size, const char *te
 
 /* ---- atlas ---- */
 
-static uint8_t cui__gamma_lut[256];
-static bool cui__gamma_ready;
-
 static void cui__atlas_grow(cui_ctx *ui) {
     int nw = ui->atlas_w * 2, nh = ui->atlas_h * 2;
     uint8_t *na = cui__alloc(ui, (size_t)nw * (size_t)nh);
@@ -826,9 +823,9 @@ static cui_glyph *cui__glyph_get(cui_ctx *ui, cui_font font, int gi, float px_si
         cui_glyph *g = &ui->glyphs[i];
         if (g->key_cp == (uint32_t)gi && g->font == font && g->size_q == sq && g->subpx == subpx) { g->stamp = (uint32_t)ui->frame; return g; }
     }
-    if (!cui__gamma_ready) {
-        for (int i = 0; i < 256; i++) cui__gamma_lut[i] = (uint8_t)(powf(i / 255.0f, 0.82f) * 255.0f + 0.5f);
-        cui__gamma_ready = true;
+    if (!ui->gamma_ready) {
+        for (int i = 0; i < 256; i++) ui->gamma_lut[i] = (uint8_t)(powf(i / 255.0f, 0.82f) * 255.0f + 0.5f);
+        ui->gamma_ready = true;
     }
     cui_font_data *fd = &ui->fonts[font];
     float scale = stbtt_ScaleForMappingEmToPixels(&fd->info, sq / 4.0f);
@@ -845,7 +842,7 @@ static cui_glyph *cui__glyph_get(cui_ctx *ui, cui_font font, int gi, float px_si
         if (!fd->is_icon) {
             for (int y = 0; y < hgt; y++) {
                 uint8_t *row = dst + (size_t)y * (size_t)ui->atlas_w;
-                for (int x = 0; x < w; x++) row[x] = cui__gamma_lut[row[x]];
+                for (int x = 0; x < w; x++) row[x] = ui->gamma_lut[row[x]];
             }
         }
         if (!ui->atlas_dirty) { ui->dirty_x0 = ax; ui->dirty_y0 = ay; ui->dirty_x1 = ax + w; ui->dirty_y1 = ay + hgt; }

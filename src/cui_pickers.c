@@ -1372,13 +1372,17 @@ bool cui_signature_pad_ex(cui_ctx *ui, const char *id_str, const cui_signature_o
 
 int cui_signature_points(cui_ctx *ui, const char *id, const cui_vec2 **points, const int **stroke_ends, int *stroke_count) {
     cui__sig_state *st = cui_state(ui, cui_make_id(ui, id), sizeof *st);
-    /* stroke_ends lists the start of every stroke after the first; expose ends instead */
-    static int ends_buf[4096];
+    /* stroke_ends lists the start of every stroke after the first; expose ends instead, in
+     * frame memory of this context (valid until the next cui_begin_frame) */
+    int want = st->nends + (st->npts > 0 ? 1 : 0);
+    int *ends = want > 0 ? cui_frame_alloc(ui, sizeof(int) * (size_t)want) : NULL;
     int n = 0;
-    for (int k = 0; k < st->nends && n < 4095; k++) ends_buf[n++] = st->ends[k];
-    if (st->npts > 0 && n < 4096) ends_buf[n++] = st->npts;
+    if (ends) {
+        for (int k = 0; k < st->nends; k++) ends[n++] = st->ends[k];
+        if (st->npts > 0) ends[n++] = st->npts;
+    }
     if (points) *points = st->pts;
-    if (stroke_ends) *stroke_ends = ends_buf;
+    if (stroke_ends) *stroke_ends = ends;
     if (stroke_count) *stroke_count = n;
     return st->npts;
 }

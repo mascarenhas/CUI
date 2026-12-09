@@ -258,10 +258,10 @@ static void cui__fb_load(cui_ctx *ui, cui__fb_state *s, const char *path, const 
     s->sel = -1;
 }
 
-static cui__fb_state *cui__fb_sorting;   /* qsort has no user pointer; sorting is not reentrant */
-static int cui__fb_cmp(const void *pa, const void *pb) {
-    cui__fb_state *s = cui__fb_sorting;
-    const cui_file_entry *a = &s->ent[*(const int *)pa], *b = &s->ent[*(const int *)pb];
+/* Orders two entries by index; the state is passed in, so independent contexts (on other
+ * threads too) sort at the same time without sharing anything. */
+static int cui__fb_cmp(const cui__fb_state *s, int ia, int ib) {
+    const cui_file_entry *a = &s->ent[ia], *b = &s->ent[ib];
     if (a->dir != b->dir) return a->dir ? -1 : 1;   /* folders first, whichever way */
     int c = 0;
     if (s->sort == 1) c = a->modified < b->modified ? -1 : a->modified > b->modified;
@@ -290,7 +290,28 @@ static int cui__fb_cmp(const void *pa, const void *pb) {
         }
         if (c == 0) c = *x ? 1 : *y ? -1 : 0;
     }
-    return s->desc ? -c : c;
+    if (s->desc) c = -c;
+    return c ? c : (ia > ib) - (ia < ib);   /* equal entries keep their listing order */
+}
+
+/* Sorts idx[0..n) by cui__fb_cmp: a heapsort in place, O(n log n) with no allocation (qsort
+ * has no user pointer, and qsort_r is not portable). */
+static void cui__fb_sift(const cui__fb_state *s, int *idx, int root, int n) {
+    for (;;) {
+        int child = 2 * root + 1;
+        if (child >= n) return;
+        if (child + 1 < n && cui__fb_cmp(s, idx[child], idx[child + 1]) < 0) child++;
+        if (cui__fb_cmp(s, idx[root], idx[child]) >= 0) return;
+        int t = idx[root]; idx[root] = idx[child]; idx[child] = t;
+        root = child;
+    }
+}
+static void cui__fb_sort(const cui__fb_state *s, int *idx, int n) {
+    for (int i = n / 2 - 1; i >= 0; i--) cui__fb_sift(s, idx, i, n);
+    for (int end = n - 1; end > 0; end--) {
+        int t = idx[0]; idx[0] = idx[end]; idx[end] = t;
+        cui__fb_sift(s, idx, 0, end);
+    }
 }
 
 /* the filtered, sorted index; rebuilt only when what it depends on changes */
@@ -309,9 +330,7 @@ static void cui__fb_order(cui_ctx *ui, cui__fb_state *s, const cui_file_browser_
         if (!cui__contains_ci(e->name, s->query)) continue;
         s->order[s->norder++] = i;
     }
-    cui__fb_sorting = s;
-    qsort(s->order, (size_t)s->norder, sizeof(int), cui__fb_cmp);
-    cui__fb_sorting = NULL;
+    cui__fb_sort(s, s->order, s->norder);
     s->order_key = key;
 }
 

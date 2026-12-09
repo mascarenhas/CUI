@@ -1229,8 +1229,11 @@ static cui_code_editor_result cui__code_editor_ex_body(cui_ctx *ui, const char *
     cui_code_editor_result res;
     memset(&res, 0, sizeof res);
     res.bracket = res.bracket_match = -1;
-    static char empty[1];
-    if (!buf || cap == 0) { buf = empty; cap = 1; empty[0] = 0; }
+    if (!buf || cap == 0) {   /* nothing to edit: an empty text of this context's frame */
+        buf = cui_frame_alloc(ui, 1);
+        if (!buf) return res;
+        buf[0] = 0; cap = 1;
+    }
     if (!memchr(buf, 0, cap)) buf[cap - 1] = 0;   /* never read past the capacity */
 
     cui__edf f;

@@ -26,6 +26,7 @@ typedef struct {
     int hover_ev, hover_day, more_day;   /* day indices are days since 1970 */
     int focus_day;
     bool has_sel, init;
+    cui_date own;   /* the shown month when the caller passes none */
 } cui__mc_state;
 
 typedef struct {
@@ -338,8 +339,7 @@ cui_month_result cui_month_calendar_ex(cui_ctx *ui, const char *id_str, cui_date
     cui__mc_state *st = cui_state(ui, id, sizeof *st);
     cui_date today = o->today.year ? o->today : cui_date_today();
     int today_n = cui_date_to_days(today);
-    static cui_date own;
-    cui_date *mon = month ? month : &own;
+    cui_date *mon = month ? month : &st->own;
     if (!mon->year) { mon->year = today.year; mon->month = today.month; }
     mon->month = CUI_CLAMP(mon->month, 1, 12);
     if (!st->init) {
