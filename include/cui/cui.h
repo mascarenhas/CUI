@@ -1693,6 +1693,7 @@ CUI_API int cui_tree_table_row(cui_ctx *ui);
  * (cut short with a tooltip of the whole name when it does not fit). */
 CUI_API void cui_tree_table_name(cui_ctx *ui, const char *label, const char *icon);
 CUI_API int cui_tree_table_depth(cui_ctx *ui);   /* depth of the current row, 0 at the top */
+CUI_API bool cui_tree_table_row_clicked(cui_ctx *ui);   /* the current row was clicked this frame, with or without modifier keys */
 CUI_API cui_tree_table_events cui_tree_table_end(cui_ctx *ui);
 /* The context menu of table `id` (after cui_tree_table_end): true while it
  * is open, with the node it was opened for in *node; fill it with

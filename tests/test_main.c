@@ -4098,6 +4098,8 @@ typedef struct {
     int drops, drop_target, drop_where, drop_count, dropped[8];
     bool menu, menu_shown;                     /* menu: builds the context menu; menu_shown: it was built this frame */
     int menu_node, menu_chosen;
+    int row_clicks, row_clicked;               /* rows cui_tree_table_row_clicked reported, the last of them */
+    bool clicked_after_rows, clicked_after_end;   /* what it said once the rows ran out, and after the end */
 } ttab_ctx;
 static const char *ttab_label(void *user, int n) { ttab_ctx *t = user; return t->names ? t->names[n] : NULL; }
 static bool ttab_can_drop(void *user, int target, int where) { ttab_ctx *t = user; (void)target; return !(t->refuse_inside && where == CUI_TREE_DROP_INSIDE); }
@@ -4115,6 +4117,7 @@ static void build_ttab(cui_ctx *ui, void *u) {
         int n;
         while ((n = cui_tree_table_row(ui)) >= 0) {
             if (t->nseq < 64) { t->seq[t->nseq] = n; t->depth[t->nseq] = cui_tree_table_depth(ui); t->nseq++; }
+            if (cui_tree_table_row_clicked(ui)) { t->row_clicks++; t->row_clicked = n; }
             t->rows_built++;
             char name[24];
             snprintf(name, sizeof name, "node %d", n);
@@ -4122,7 +4125,9 @@ static void build_ttab(cui_ctx *ui, void *u) {
             cui_data_grid_cell_text(ui, "42");
             cui_data_grid_cell_text(ui, "int");
         }
+        t->clicked_after_rows = cui_tree_table_row_clicked(ui);
         cui_tree_table_events ev = cui_tree_table_end(ui);
+        t->clicked_after_end = cui_tree_table_row_clicked(ui);
         if (ev.activated >= 0) t->activated = ev.activated;
         if (ev.expanded >= 0) t->expanded = ev.expanded;
         if (ev.collapsed >= 0) t->collapsed = ev.collapsed;
@@ -4536,6 +4541,44 @@ static void ttab_right_click(cui_ctx *ui, ttab_ctx *t, float x, float y) {
     run(ui, build_ttab, t, 1);
     cui_input_mouse_button(ui, CUI_MOUSE_RIGHT, false);
     run(ui, build_ttab, t, 1);
+}
+
+static void test_tree_table_row_clicked(void) {
+    printf("tree table: a click on a row, also the current one, with and without modifiers\n");
+    cui_ctx *ui = new_ctx();
+    cui_set_viewport(ui, 900, 600, 1);
+    cui_tree_node nd[3];
+    for (int k = 0; k < 3; k++) { nd[k].parent = nd[k].first_child = nd[k].next_sibling = -1; nd[k].flags = 0; }
+    { int top[] = { 0, 1, 2 }; ttab_link(nd, -1, top, 3); }
+    ttab_ctx t;
+    memset(&t, 0, sizeof t);
+    t.nodes = nd; t.count = 3; t.cursor = -1; t.sort.column = -1;
+    t.activated = t.expanded = t.collapsed = t.row_clicked = -1;
+    run(ui, build_ttab, &t, 3);
+    CHECK(t.row_clicks == 0 && !t.clicked_after_rows && !t.clicked_after_end);
+    cui_rect g = rect_of(ui, t.grid_id);
+    click_at(ui, build_ttab, &t, g.x + 300, ttab_row_y(g, 1));
+    CHECK(t.row_clicks == 1 && t.row_clicked == 1 && t.cursor == 1);
+    CHECK(!t.clicked_after_rows && !t.clicked_after_end);   /* the last row is not the clicked one */
+    /* the row that already has the cursor: the cursor cannot tell, the query can */
+    run(ui, build_ttab, &t, 60);   /* not a double click */
+    click_at(ui, build_ttab, &t, g.x + 300, ttab_row_y(g, 1));
+    CHECK(t.row_clicks == 2 && t.row_clicked == 1 && t.cursor == 1 && t.activated == -1);
+    /* a click on the last row: still false once the rows ran out and after the end */
+    run(ui, build_ttab, &t, 60);
+    click_at(ui, build_ttab, &t, g.x + 300, ttab_row_y(g, 2));
+    CHECK(t.row_clicks == 3 && t.row_clicked == 2 && t.cursor == 2);
+    CHECK(!t.clicked_after_rows && !t.clicked_after_end);
+    /* with Shift held */
+    run(ui, build_ttab, &t, 60);
+    cui_input_key(ui, CUI_KEY_NONE, false, CUI_MOD_SHIFT);
+    click_at(ui, build_ttab, &t, g.x + 300, ttab_row_y(g, 0));
+    cui_input_key(ui, CUI_KEY_NONE, false, 0);
+    CHECK(t.row_clicks == 4 && t.row_clicked == 0 && ttab_selected(&t) == 3);
+    /* keys move the cursor without a click */
+    key(ui, build_ttab, &t, CUI_KEY_DOWN, 0);
+    CHECK(t.row_clicks == 4 && t.cursor == 1);
+    cui_destroy(ui);
 }
 
 static void test_tree_table_menu(void) {
@@ -14308,6 +14351,7 @@ int main(void) {
     test_tree_table();
     test_tree_table_drag();
     test_tree_table_menu();
+    test_tree_table_row_clicked();
     test_tools();
     test_hex_view();
     test_markdown();

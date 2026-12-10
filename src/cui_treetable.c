@@ -55,6 +55,7 @@ typedef struct cui__tt_build {
     int vcursor, vanchor;         /* visible rows, shared with the grid */
     float name_w;                 /* the name column's width last frame */
     bool plain_click, clear_all;
+    bool row_clicked;             /* the current row (cur) was clicked */
     cui_table_sort sort_before;
     cui_tree_table_events ev;
     int loads[CUI__TT_LOAD_MAX];
@@ -696,6 +697,7 @@ int cui_tree_table_row(cui_ctx *ui) {
         if (cui__grid_row_pressed(ui, CUI_MOUSE_RIGHT)) cui__tt_menu_press(ui, b, i);
         if (r.node < 0) { b->cur = -1; cui__tt_loading_cell(ui, b, r.depth); continue; }
         b->cur = i;
+        b->row_clicked = clicked;
         if (clicked) {
             b->st->cursor = r.node;
             int m = ui->mods & (CUI_MOD_SHIFT | CUI_MOD_PRIMARY);
@@ -711,6 +713,11 @@ int cui_tree_table_row(cui_ctx *ui) {
 int cui_tree_table_depth(cui_ctx *ui) {
     cui__tt_build *b = cui__tt_current(ui);
     return b && b->cur >= 0 ? b->rows[b->cur].depth : 0;
+}
+
+bool cui_tree_table_row_clicked(cui_ctx *ui) {
+    cui__tt_build *b = cui__tt_current(ui);
+    return b && b->cur >= 0 && b->row_clicked;
 }
 
 typedef struct { cui_spring t; float hover; bool init; } cui__tt_chev;
