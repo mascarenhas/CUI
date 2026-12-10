@@ -7242,6 +7242,204 @@ static void test_renderer(void) {
     cui_destroy(ui);
 }
 
+/* The OpenGL renderer against a fake that counts every call and keeps the pixel store state a
+ * host sharing the context could leave dirty: no context is needed. */
+#if defined(_WIN32)
+#  define FGL_API __stdcall
+#else
+#  define FGL_API
+#endif
+static struct {
+    long calls;
+    unsigned next_name;
+    int scissor, clear_scissored;
+    int store[8];   /* PACK_ROW_LENGTH, PACK_SKIP_ROWS, PACK_SKIP_PIXELS, PACK_ALIGNMENT,
+                       UNPACK_SKIP_ROWS, UNPACK_SKIP_PIXELS, UNPACK_ALIGNMENT, UNPACK_ROW_LENGTH */
+    unsigned pack_buffer, unpack_buffer;
+    int read_clean, upload_clean, uploads, reads, deletes;
+} g_fgl;
+static int fgl_store_index(unsigned p) {
+    static const unsigned names[8] = { 0x0D02, 0x0D03, 0x0D04, 0x0D05, 0x0CF3, 0x0CF4, 0x0CF5, 0x0CF2 };
+    for (int i = 0; i < 8; i++) if (names[i] == p) return i;
+    return -1;
+}
+static void fgl_upload(void) {
+    g_fgl.uploads++;
+    if (g_fgl.unpack_buffer || g_fgl.store[4] || g_fgl.store[5] || g_fgl.store[6] != 1) g_fgl.upload_clean = 0;
+}
+static void FGL_API fgl_Enable(unsigned e) { g_fgl.calls++; if (e == 0x0C11) g_fgl.scissor = 1; }
+static void FGL_API fgl_Disable(unsigned e) { g_fgl.calls++; if (e == 0x0C11) g_fgl.scissor = 0; }
+static void FGL_API fgl_BlendFunc(unsigned a, unsigned b) { g_fgl.calls++; (void)a; (void)b; }
+static void FGL_API fgl_BlendEquation(unsigned a) { g_fgl.calls++; (void)a; }
+static void FGL_API fgl_Viewport(int x, int y, int w, int h) { g_fgl.calls++; (void)x; (void)y; (void)w; (void)h; }
+static void FGL_API fgl_Scissor(int x, int y, int w, int h) { g_fgl.calls++; (void)x; (void)y; (void)w; (void)h; }
+static void FGL_API fgl_ClearColor(float r, float g, float b, float a) { g_fgl.calls++; (void)r; (void)g; (void)b; (void)a; }
+static void FGL_API fgl_Clear(unsigned m) { g_fgl.calls++; (void)m; if (g_fgl.scissor) g_fgl.clear_scissored = 1; }
+static void FGL_API fgl_GenTextures(int n, unsigned *p) { g_fgl.calls++; for (int i = 0; i < n; i++) p[i] = ++g_fgl.next_name; }
+static void FGL_API fgl_DeleteTextures(int n, const unsigned *p) { g_fgl.calls++; g_fgl.deletes += n; (void)p; }
+static void FGL_API fgl_BindTexture(unsigned t, unsigned n) { g_fgl.calls++; (void)t; (void)n; }
+static void FGL_API fgl_TexParameteri(unsigned t, unsigned p, int v) { g_fgl.calls++; (void)t; (void)p; (void)v; }
+static void FGL_API fgl_TexImage2D(unsigned t, int l, int f, int w, int h, int b, unsigned fm, unsigned ty, const void *px) {
+    g_fgl.calls++; (void)t; (void)l; (void)f; (void)w; (void)h; (void)b; (void)fm; (void)ty; (void)px; fgl_upload();
+}
+static void FGL_API fgl_TexSubImage2D(unsigned t, int l, int x, int y, int w, int h, unsigned fm, unsigned ty, const void *px) {
+    g_fgl.calls++; (void)t; (void)l; (void)x; (void)y; (void)w; (void)h; (void)fm; (void)ty; (void)px; fgl_upload();
+}
+static void FGL_API fgl_PixelStorei(unsigned p, int v) { g_fgl.calls++; int i = fgl_store_index(p); if (i >= 0) g_fgl.store[i] = v; }
+static void FGL_API fgl_ActiveTexture(unsigned t) { g_fgl.calls++; (void)t; }
+static void FGL_API fgl_DrawElements(unsigned m, int c, unsigned t, const void *o) { g_fgl.calls++; (void)m; (void)c; (void)t; (void)o; }
+static const unsigned char *FGL_API fgl_GetString(unsigned e) {
+    g_fgl.calls++;
+    return (const unsigned char *)(e == 0x1F02 ? "3.3.0 fake" : "fake renderer");
+}
+static void FGL_API fgl_GenBuffers(int n, unsigned *p) { g_fgl.calls++; for (int i = 0; i < n; i++) p[i] = ++g_fgl.next_name; }
+static void FGL_API fgl_DeleteBuffers(int n, const unsigned *p) { g_fgl.calls++; g_fgl.deletes += n; (void)p; }
+static void FGL_API fgl_BindBuffer(unsigned t, unsigned b) {
+    g_fgl.calls++;
+    if (t == 0x88EB) g_fgl.pack_buffer = b;
+    if (t == 0x88EC) g_fgl.unpack_buffer = b;
+}
+static void FGL_API fgl_BufferData(unsigned t, ptrdiff_t s, const void *d, unsigned u) { g_fgl.calls++; (void)t; (void)s; (void)d; (void)u; }
+static void FGL_API fgl_GenVertexArrays(int n, unsigned *p) { g_fgl.calls++; for (int i = 0; i < n; i++) p[i] = ++g_fgl.next_name; }
+static void FGL_API fgl_DeleteVertexArrays(int n, const unsigned *p) { g_fgl.calls++; g_fgl.deletes += n; (void)p; }
+static void FGL_API fgl_BindVertexArray(unsigned a) { g_fgl.calls++; (void)a; }
+static void FGL_API fgl_EnableVertexAttribArray(unsigned i) { g_fgl.calls++; (void)i; }
+static void FGL_API fgl_VertexAttribPointer(unsigned i, int n, unsigned t, unsigned char z, int s, const void *o) {
+    g_fgl.calls++; (void)i; (void)n; (void)t; (void)z; (void)s; (void)o;
+}
+static unsigned FGL_API fgl_CreateShader(unsigned t) { g_fgl.calls++; (void)t; return ++g_fgl.next_name; }
+static void FGL_API fgl_ShaderSource(unsigned s, int n, const char *const *src, const int *len) { g_fgl.calls++; (void)s; (void)n; (void)src; (void)len; }
+static void FGL_API fgl_CompileShader(unsigned s) { g_fgl.calls++; (void)s; }
+static void FGL_API fgl_GetShaderiv(unsigned s, unsigned p, int *v) { g_fgl.calls++; (void)s; (void)p; *v = 1; }
+static void FGL_API fgl_GetShaderInfoLog(unsigned s, int n, int *l, char *log) { g_fgl.calls++; (void)s; (void)n; (void)l; if (n > 0) log[0] = 0; }
+static void FGL_API fgl_DeleteShader(unsigned s) { g_fgl.calls++; (void)s; }
+static unsigned FGL_API fgl_CreateProgram(void) { g_fgl.calls++; return ++g_fgl.next_name; }
+static void FGL_API fgl_AttachShader(unsigned p, unsigned s) { g_fgl.calls++; (void)p; (void)s; }
+static void FGL_API fgl_LinkProgram(unsigned p) { g_fgl.calls++; (void)p; }
+static void FGL_API fgl_GetProgramiv(unsigned p, unsigned q, int *v) { g_fgl.calls++; (void)p; (void)q; *v = 1; }
+static void FGL_API fgl_GetProgramInfoLog(unsigned p, int n, int *l, char *log) { g_fgl.calls++; (void)p; (void)n; (void)l; if (n > 0) log[0] = 0; }
+static void FGL_API fgl_DeleteProgram(unsigned p) { g_fgl.calls++; g_fgl.deletes++; (void)p; }
+static void FGL_API fgl_UseProgram(unsigned p) { g_fgl.calls++; (void)p; }
+static int FGL_API fgl_GetUniformLocation(unsigned p, const char *n) { g_fgl.calls++; (void)p; (void)n; return 0; }
+static void FGL_API fgl_Uniform1i(int l, int v) { g_fgl.calls++; (void)l; (void)v; }
+static void FGL_API fgl_Uniform2f(int l, float a, float b) { g_fgl.calls++; (void)l; (void)a; (void)b; }
+static void FGL_API fgl_BindAttribLocation(unsigned p, unsigned i, const char *n) { g_fgl.calls++; (void)p; (void)i; (void)n; }
+static void FGL_API fgl_ReadPixels(int x, int y, int w, int h, unsigned f, unsigned t, void *px) {
+    g_fgl.calls++; (void)x; (void)y; (void)f; (void)t;
+    g_fgl.reads++;
+    g_fgl.read_clean = !g_fgl.pack_buffer && !g_fgl.store[0] && !g_fgl.store[1] && !g_fgl.store[2] && g_fgl.store[3] == 1;
+    memset(px, 0x5A, (size_t)w * (size_t)h * 4);
+}
+static void FGL_API fgl_Finish(void) { g_fgl.calls++; }
+
+static void *fgl_loader(const char *name) {
+    void (*f)(void) = NULL;
+#define FGL(n) if (!strcmp(name, "gl" #n)) f = (void (*)(void))fgl_##n
+    FGL(Enable); FGL(Disable); FGL(BlendFunc); FGL(BlendEquation); FGL(Viewport); FGL(Scissor);
+    FGL(ClearColor); FGL(Clear); FGL(GenTextures); FGL(DeleteTextures); FGL(BindTexture);
+    FGL(TexParameteri); FGL(TexImage2D); FGL(TexSubImage2D); FGL(PixelStorei); FGL(ActiveTexture);
+    FGL(DrawElements); FGL(GetString); FGL(GenBuffers); FGL(DeleteBuffers); FGL(BindBuffer);
+    FGL(BufferData); FGL(GenVertexArrays); FGL(DeleteVertexArrays); FGL(BindVertexArray);
+    FGL(EnableVertexAttribArray); FGL(VertexAttribPointer); FGL(CreateShader); FGL(ShaderSource);
+    FGL(CompileShader); FGL(GetShaderiv); FGL(GetShaderInfoLog); FGL(DeleteShader); FGL(CreateProgram);
+    FGL(AttachShader); FGL(LinkProgram); FGL(GetProgramiv); FGL(GetProgramInfoLog); FGL(DeleteProgram);
+    FGL(UseProgram); FGL(GetUniformLocation); FGL(Uniform1i); FGL(Uniform2f); FGL(BindAttribLocation);
+    FGL(ReadPixels); FGL(Finish);
+#undef FGL
+    void *p = NULL;
+    if (f) memcpy(&p, &f, sizeof p);
+    return p;
+}
+
+/* What a host that shares the context might leave set. */
+static void fgl_dirty(void) {
+    for (int i = 0; i < 8; i++) g_fgl.store[i] = 3;
+    g_fgl.pack_buffer = g_fgl.unpack_buffer = 9;
+    g_fgl.scissor = 1;
+}
+
+static void test_gl_share(void) {
+    printf("OpenGL renderer: shared with another renderer, dirty pixel store, abandoned\n");
+    memset(&g_fgl, 0, sizeof g_fgl);
+    cui_gl_renderer *gl = cui_gl_create(fgl_loader);
+    CHECK(gl != NULL);
+    if (!gl) return;
+    cui_ctx *ui = cui_create(&(cui_ctx_desc){ .renderer = cui_gl_iface(gl) });
+    cui_set_viewport(ui, 200, 100, 1);
+    cui_ctx *sw = cui_create(&(cui_ctx_desc){ .renderer = cui_sw_iface(g_sw) });
+    CHECK(cui_gl_of(ui) == gl);
+    CHECK(cui_gl_of(sw) == NULL);
+    CHECK(cui_gl_of(NULL) == NULL);
+    CHECK(cui_gl_loader_of(gl) == fgl_loader);
+    CHECK(cui_gl_loader_of(NULL) == NULL);
+    cui_destroy(sw);
+
+    /* A texture made with no pixels, as a render target is: its name, and nothing for other ids. */
+    cui_texture img = cui_image_create(ui, 4, 2, NULL);
+    CHECK(img != 0);
+    unsigned name = cui_gl_texture_name(gl, img);
+    CHECK(name != 0);
+    CHECK(cui_gl_texture_name(NULL, img) == 0);
+    CHECK(cui_gl_texture_name(gl, 0) == 0);
+    CHECK(cui_gl_texture_name(gl, img + 1000) == 0);
+    CHECK(cui_gl_texture_name(gl, (cui_texture)UINTPTR_MAX) == 0);
+#if UINTPTR_MAX > 0xFFFFFFFFu
+    CHECK(cui_gl_texture_name(gl, (cui_texture)0xFFFFFFFFu + 2) == 0);   /* would narrow to id 1 */
+#endif
+    cui_texture other = cui_image_create(ui, 2, 2, NULL);
+    cui_image_destroy(ui, other);
+    CHECK(cui_gl_texture_name(gl, other) == 0);
+
+    /* Uploads, clears and reads after a host left the pixel store, buffers and scissor dirty. */
+    unsigned char px[4 * 2 * 4] = { 0 };
+    fgl_dirty();
+    g_fgl.upload_clean = 1;
+    cui_image_update(ui, img, 0, 0, 4, 2, px, 0);
+    CHECK(g_fgl.uploads > 0 && g_fgl.upload_clean);
+    fgl_dirty();
+    g_fgl.upload_clean = 1;
+    cui_texture third = cui_image_create(ui, 2, 2, px);
+    CHECK(g_fgl.upload_clean);
+    cui_image_destroy(ui, third);
+    run(ui, build_rect, NULL, 2);
+    fgl_dirty();
+    g_fgl.clear_scissored = 0;
+    cui_gl_render(gl, cui_get_draw_data(ui), true);
+    CHECK(!g_fgl.clear_scissored);
+    fgl_dirty();
+    unsigned char back[2 * 2 * 4];
+    cui_gl_read_pixels(gl, 2, 2, back);
+    CHECK(g_fgl.reads == 1 && g_fgl.read_clean);
+
+    /* Abandoned: no OpenGL call for anything, also while the context and renderer go away. */
+    long before = g_fgl.calls;
+    cui_gl_abandon(gl);
+    CHECK(cui_gl_of(ui) == NULL);
+    CHECK(cui_gl_loader_of(gl) == NULL);
+    CHECK(cui_gl_texture_name(gl, img) == 0);
+    CHECK(cui_image_create(ui, 2, 2, NULL) == 0);
+    cui_image_update(ui, img, 0, 0, 4, 2, px, 0);
+    run(ui, build_rect, NULL, 1);
+    cui_gl_render(gl, cui_get_draw_data(ui), true);
+    memset(back, 0x11, sizeof back);
+    cui_gl_read_pixels(gl, 2, 2, back);
+    CHECK(back[0] == 0x11 && back[15] == 0x11);
+    cui_image_destroy(ui, img);
+    cui_destroy(ui);
+    cui_gl_destroy(gl);
+    CHECK(g_fgl.calls == before);
+
+    /* Not abandoned: destroying deletes what the renderer made. */
+    gl = cui_gl_create(fgl_loader);
+    ui = cui_create(&(cui_ctx_desc){ .renderer = cui_gl_iface(gl) });
+    cui_set_viewport(ui, 200, 100, 1);
+    run(ui, build_rect, NULL, 1);
+    g_fgl.deletes = 0;
+    cui_destroy(ui);
+    cui_gl_destroy(gl);
+    CHECK(g_fgl.deletes >= 4);
+}
+
 typedef struct { int size; } atlas_ctx;
 static void build_atlas(cui_ctx *ui, void *u) {
     atlas_ctx *a = u;
@@ -14451,6 +14649,7 @@ int main(void) {
     test_gantt_state();
     test_planning_plain();
     test_renderer();
+    test_gl_share();
     test_scroll_fade();
     test_pretty_wrap();
     test_truncated_tooltip();

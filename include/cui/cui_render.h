@@ -68,7 +68,9 @@ CUI_API cui_renderer_iface cui_gl_iface(cui_gl_renderer *r);
 /* Renders into the currently bound framebuffer. Set clear to false when
  * drawing the UI on top of your own scene. */
 CUI_API void cui_gl_render(cui_gl_renderer *r, const cui_draw_data *dd, bool clear);
-/* Reads the bound framebuffer into a top-down RGBA buffer. */
+/* Reads the framebuffer bound for reading into a top-down RGBA buffer. It sets the pixel pack
+ * state it relies on first (no pack buffer, alignment 1, no row length or skips), so a host's
+ * settings cannot make it write outside rgba. */
 CUI_API void cui_gl_read_pixels(cui_gl_renderer *r, int width, int height, void *rgba);
 /* True when the OpenGL driver draws on the CPU (Mesa llvmpipe, SwiftShader and the
  * like, as in virtual machines and remote sessions). CUI's own software renderer,
@@ -82,6 +84,25 @@ CUI_API bool cui_gl_is_software(const cui_gl_renderer *r);
  * a_uv, a_local, a_half, a_radii, a_params, a_color, a_bcolor (the fields of cui_vertex), and
  * the uniforms are u_viewport (pixels) and u_tex (texture unit 0). */
 CUI_API const char *cui_gl_shader_source(int stage, bool es);
+/* Sharing the context with another renderer that draws in it too (a scene under the UI, a
+ * render target shown in a panel):
+ *   cui_gl_of: the OpenGL renderer that makes ui's textures; NULL when another renderer does,
+ *     or once that renderer was abandoned.
+ *   cui_gl_loader_of: the loader it was created with (NULL once abandoned).
+ *   cui_gl_texture_name: the OpenGL name of a live texture it made (cui_image_create); 0 for
+ *     an id outside its table, an empty slot, or once abandoned. Ask only for an image you
+ *     have not destroyed: an id names a slot, and a texture made after cui_image_destroy may
+ *     reuse it, so a destroyed id gives 0 only until then and the new texture's name after.
+ *     The texture stays the renderer's: the other renderer may attach it to a framebuffer of
+ *     its own and draw into it or sample it, and never deletes it.
+ *   cui_gl_abandon: the context is gone, or not current and never will be again. From then on
+ *     the renderer makes no OpenGL call: its texture functions and cui_gl_render do nothing,
+ *     cui_gl_read_pixels leaves rgba as it was, and cui_gl_destroy only frees memory. A
+ *     cui_app abandons its own renderer when its window system connection is lost. */
+CUI_API cui_gl_renderer *cui_gl_of(cui_ctx *ui);
+CUI_API cui_gl_loader cui_gl_loader_of(const cui_gl_renderer *r);
+CUI_API unsigned int cui_gl_texture_name(const cui_gl_renderer *r, cui_texture tex);
+CUI_API void cui_gl_abandon(cui_gl_renderer *r);
 
 /* ---- Direct3D 12, Vulkan and Metal (built with CUI_D3D12, CUI_VULKAN, CUI_METAL) ---- */
 

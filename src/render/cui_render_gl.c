@@ -47,6 +47,14 @@ typedef unsigned int GLbitfield_;
 #define GL_RGBA8_ 0x8058
 #define GL_UNPACK_ALIGNMENT_ 0x0CF5
 #define GL_UNPACK_ROW_LENGTH_ 0x0CF2
+#define GL_UNPACK_SKIP_ROWS_ 0x0CF3
+#define GL_UNPACK_SKIP_PIXELS_ 0x0CF4
+#define GL_PACK_ROW_LENGTH_ 0x0D02
+#define GL_PACK_SKIP_ROWS_ 0x0D03
+#define GL_PACK_SKIP_PIXELS_ 0x0D04
+#define GL_PACK_ALIGNMENT_ 0x0D05
+#define GL_PIXEL_PACK_BUFFER_ 0x88EB
+#define GL_PIXEL_UNPACK_BUFFER_ 0x88EC
 #define GL_ARRAY_BUFFER_ 0x8892
 #define GL_ELEMENT_ARRAY_BUFFER_ 0x8893
 #define GL_STREAM_DRAW_ 0x88E0
@@ -108,6 +116,8 @@ typedef struct {
 
 struct cui_gl_renderer {
     cui__gl_fns gl;
+    cui_gl_loader loader;
+    bool abandoned;   /* cui_gl_abandon: no OpenGL call from then on */
     GLuint_ program, vao, vbo, ebo;
     GLint_ u_viewport, u_tex;
     bool es;
@@ -234,6 +244,7 @@ cui_gl_renderer *cui_gl_create(cui_gl_loader loader) {
     if (!loader) return NULL;
     cui_gl_renderer *r = calloc(1, sizeof *r);
     if (!r) return NULL;
+    r->loader = loader;
     const char *missing = NULL;
     CUI__LOAD(Enable); CUI__LOAD(Disable); CUI__LOAD(BlendFunc); CUI__LOAD(BlendEquation);
     CUI__LOAD(Viewport); CUI__LOAD(Scissor); CUI__LOAD(ClearColor); CUI__LOAD(Clear);
@@ -314,17 +325,35 @@ cui_gl_renderer *cui_gl_create(cui_gl_loader loader) {
 
 void cui_gl_destroy(cui_gl_renderer *r) {
     if (!r) return;
-    for (int i = 0; i < r->tex_count; i++) if (r->tex[i].id) r->gl.DeleteTextures(1, &r->tex[i].id);
+    if (!r->abandoned) {
+        for (int i = 0; i < r->tex_count; i++) if (r->tex[i].id) r->gl.DeleteTextures(1, &r->tex[i].id);
+        r->gl.DeleteBuffers(1, &r->vbo);
+        r->gl.DeleteBuffers(1, &r->ebo);
+        r->gl.DeleteVertexArrays(1, &r->vao);
+        r->gl.DeleteProgram(r->program);
+    }
     free(r->tex);
-    r->gl.DeleteBuffers(1, &r->vbo);
-    r->gl.DeleteBuffers(1, &r->ebo);
-    r->gl.DeleteVertexArrays(1, &r->vao);
-    r->gl.DeleteProgram(r->program);
     free(r);
+}
+
+/* The slot of texture id tex, or -1: compared as an id before it is narrowed to an int. */
+static int cui__gl_slot(const cui_gl_renderer *r, cui_texture tex) {
+    if (tex == 0 || tex > (uintptr_t)r->tex_count) return -1;
+    return (int)(tex - 1);
+}
+
+/* What a texture upload relies on, whatever a host sharing the context left set: no unpack
+ * buffer (pixels is a client pointer), no skipped rows or pixels, byte alignment. */
+static void cui__gl_unpack_reset(cui_gl_renderer *r) {
+    r->gl.BindBuffer(GL_PIXEL_UNPACK_BUFFER_, 0);
+    r->gl.PixelStorei(GL_UNPACK_SKIP_ROWS_, 0);
+    r->gl.PixelStorei(GL_UNPACK_SKIP_PIXELS_, 0);
+    r->gl.PixelStorei(GL_UNPACK_ALIGNMENT_, 1);
 }
 
 static cui_texture cui__gl_tex_create(void *user, int w, int h, cui_texture_format fmt, const void *pixels) {
     cui_gl_renderer *r = user;
+    if (r->abandoned) return 0;
     int slot = -1;
     for (int i = 0; i < r->tex_count; i++) if (!r->tex[i].id) { slot = i; break; }
     if (slot < 0) {
@@ -343,7 +372,7 @@ static cui_texture cui__gl_tex_create(void *user, int w, int h, cui_texture_form
     r->gl.TexParameteri(GL_TEXTURE_2D_, GL_TEXTURE_MAG_FILTER_, GL_LINEAR_);
     r->gl.TexParameteri(GL_TEXTURE_2D_, GL_TEXTURE_WRAP_S_, GL_CLAMP_TO_EDGE_);
     r->gl.TexParameteri(GL_TEXTURE_2D_, GL_TEXTURE_WRAP_T_, GL_CLAMP_TO_EDGE_);
-    r->gl.PixelStorei(GL_UNPACK_ALIGNMENT_, 1);
+    cui__gl_unpack_reset(r);
     r->gl.PixelStorei(GL_UNPACK_ROW_LENGTH_, 0);
     if (fmt == CUI_TEXTURE_R8) r->gl.TexImage2D(GL_TEXTURE_2D_, 0, GL_R8_, w, h, 0, GL_RED_, GL_UNSIGNED_BYTE_, pixels);
     else r->gl.TexImage2D(GL_TEXTURE_2D_, 0, GL_RGBA8_, w, h, 0, GL_RGBA_, GL_UNSIGNED_BYTE_, pixels);
@@ -356,11 +385,11 @@ static cui_texture cui__gl_tex_create(void *user, int w, int h, cui_texture_form
 
 static void cui__gl_tex_update(void *user, cui_texture tex, int x, int y, int w, int h, const void *pixels, int stride) {
     cui_gl_renderer *r = user;
-    int slot = (int)tex - 1;
-    if (slot < 0 || slot >= r->tex_count || !r->tex[slot].id) return;
+    int slot = cui__gl_slot(r, tex);
+    if (r->abandoned || slot < 0 || !r->tex[slot].id) return;
     int bpp = (int)r->tex[slot].fmt;
     r->gl.BindTexture(GL_TEXTURE_2D_, r->tex[slot].id);
-    r->gl.PixelStorei(GL_UNPACK_ALIGNMENT_, 1);
+    cui__gl_unpack_reset(r);
     r->gl.PixelStorei(GL_UNPACK_ROW_LENGTH_, stride / bpp);
     r->gl.TexSubImage2D(GL_TEXTURE_2D_, 0, x, y, w, h, r->tex[slot].fmt == CUI_TEXTURE_R8 ? GL_RED_ : GL_RGBA_, GL_UNSIGNED_BYTE_, pixels);
     r->gl.PixelStorei(GL_UNPACK_ROW_LENGTH_, 0);
@@ -368,13 +397,28 @@ static void cui__gl_tex_update(void *user, cui_texture tex, int x, int y, int w,
 
 static void cui__gl_tex_destroy(void *user, cui_texture tex) {
     cui_gl_renderer *r = user;
-    int slot = (int)tex - 1;
-    if (slot < 0 || slot >= r->tex_count || !r->tex[slot].id) return;
-    r->gl.DeleteTextures(1, &r->tex[slot].id);
+    int slot = cui__gl_slot(r, tex);
+    if (slot < 0 || !r->tex[slot].id) return;
+    if (!r->abandoned) r->gl.DeleteTextures(1, &r->tex[slot].id);
     r->tex[slot].id = 0;
 }
 
 bool cui_gl_is_software(const cui_gl_renderer *r) { return r && r->software; }
+
+cui_gl_renderer *cui_gl_of(cui_ctx *ui) {
+    if (!ui || ui->renderer.texture_create != cui__gl_tex_create) return NULL;
+    cui_gl_renderer *r = ui->renderer.user;
+    return r && !r->abandoned ? r : NULL;
+}
+
+cui_gl_loader cui_gl_loader_of(const cui_gl_renderer *r) { return r && !r->abandoned ? r->loader : NULL; }
+
+unsigned int cui_gl_texture_name(const cui_gl_renderer *r, cui_texture tex) {
+    if (!r || r->abandoned || tex == 0 || tex > (uintptr_t)r->tex_count) return 0;
+    return r->tex[tex - 1].id;
+}
+
+void cui_gl_abandon(cui_gl_renderer *r) { if (r) r->abandoned = true; }
 
 cui_renderer_iface cui_gl_iface(cui_gl_renderer *r) {
     cui_renderer_iface i;
@@ -387,10 +431,11 @@ cui_renderer_iface cui_gl_iface(cui_gl_renderer *r) {
 }
 
 void cui_gl_render(cui_gl_renderer *r, const cui_draw_data *dd, bool clear) {
-    if (!r || !dd) return;
+    if (!r || !dd || r->abandoned) return;
     int W = dd->width_px, H = dd->height_px;
     r->gl.Viewport(0, 0, W, H);
     if (clear) {
+        r->gl.Disable(GL_SCISSOR_TEST_);   /* a host's scissor must not clip the clear */
         /* The surface is premultiplied, so a translucent clear is too. */
         float ca = dd->clear_color.a / 255.0f;
         r->gl.ClearColor(dd->clear_color.r / 255.0f * ca, dd->clear_color.g / 255.0f * ca,
@@ -422,8 +467,8 @@ void cui_gl_render(cui_gl_renderer *r, const cui_draw_data *dd, bool clear) {
         if (x1 <= x0 || y1 <= y0) continue;
         r->gl.Scissor(x0, H - y1, x1 - x0, y1 - y0);
         cui_texture t = c->texture ? c->texture : dd->font_atlas;
-        int slot = (int)t - 1;
-        GLuint_ tid = (slot >= 0 && slot < r->tex_count) ? r->tex[slot].id : 0;
+        int slot = cui__gl_slot(r, t);
+        GLuint_ tid = slot >= 0 ? r->tex[slot].id : 0;
         if (tid != bound) { r->gl.BindTexture(GL_TEXTURE_2D_, tid); bound = tid; }
         r->gl.DrawElements(GL_TRIANGLES_, (GLsizei_)c->index_count, GL_UNSIGNED_INT_, (const void *)(uintptr_t)(c->index_offset * sizeof(uint32_t)));
     }
@@ -433,9 +478,15 @@ void cui_gl_render(cui_gl_renderer *r, const cui_draw_data *dd, bool clear) {
 }
 
 void cui_gl_read_pixels(cui_gl_renderer *r, int w, int h, void *rgba) {
-    if (!r || !rgba || w <= 0 || h <= 0) return;
+    if (!r || r->abandoned || !rgba || w <= 0 || h <= 0) return;
     r->gl.Finish();
-    r->gl.PixelStorei(0x0D05 /* GL_PACK_ALIGNMENT */, 1);
+    /* What the read relies on, whatever a host sharing the context left set: rgba is a client
+     * pointer to exactly w * h * 4 bytes, rows packed one after the other. */
+    r->gl.BindBuffer(GL_PIXEL_PACK_BUFFER_, 0);
+    r->gl.PixelStorei(GL_PACK_ROW_LENGTH_, 0);
+    r->gl.PixelStorei(GL_PACK_SKIP_ROWS_, 0);
+    r->gl.PixelStorei(GL_PACK_SKIP_PIXELS_, 0);
+    r->gl.PixelStorei(GL_PACK_ALIGNMENT_, 1);
     r->gl.ReadPixels(0, 0, w, h, GL_RGBA_, GL_UNSIGNED_BYTE_, rgba);
     /* flip to top-down */
     uint8_t *p = rgba;

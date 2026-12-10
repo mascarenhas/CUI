@@ -142,6 +142,20 @@ The SDL2, SDL3 and GLFW backends are complete `cui_app` implementations (`-DCUI_
 
 `cui_gl_render` sets its own blend, scissor and viewport state and leaves depth testing and face culling off. Restore your state afterwards if your renderer relies on it.
 
+Uploads and `cui_gl_read_pixels` set the pixel store state they rely on (no pixel unpack or pack buffer bound, alignment 1, no row length, no skipped rows or pixels) before they move pixels, whatever your renderer left set.
+
+**Sharing the context with a renderer of your own.** `cui_gl_of(ui)` returns the OpenGL renderer that makes `ui`'s textures (NULL when another renderer does), and `cui_gl_loader_of` the loader it was created with. `cui_gl_texture_name(gl, tex)` is the OpenGL name of a texture it made with `cui_image_create` (create one with `rgba = NULL` for a render target): attach it to a framebuffer of yours, draw into it, and show it with `cui_image` like any other image. It stays the renderer's: never delete it; `cui_image_destroy` does. Ask only for a texture you have not destroyed: a later `cui_image_create` may reuse a destroyed texture's id, which then names the new texture. A framebuffer's first row is the bottom of the picture, so show it with the image's v coordinates flipped.
+
+```c
+cui_texture target = cui_image_create(ui, w, h, NULL);
+GLuint name = cui_gl_texture_name(cui_gl_of(ui), target);
+glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, name, 0);
+/* ... draw the scene, bind framebuffer 0 again ... */
+```
+
+When the context is gone before the UI (the window closed, or it will never be current again), call `cui_gl_abandon(gl)` first: the renderer then makes no OpenGL call at all, `cui_destroy` and `cui_gl_destroy` only free memory, and `cui_gl_of`, `cui_gl_loader_of` and `cui_gl_texture_name` return NULL and 0. A `cui_app` does this itself when its window system connection is lost.
+
 ### Software
 
 ```c

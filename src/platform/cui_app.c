@@ -40,6 +40,9 @@ int cui__app_lost(cui_app *app, const char *why) {
     if (!app->lost) cui__app_set_error("%s: %s", cui__plat_name(), why);
     app->lost = true;
     app->running = false;
+    /* the OpenGL context went with the connection: from here on the renderer makes no OpenGL
+     * call (cui_app_destroy only frees its memory) and cui_gl_of(ui) is NULL */
+    if (app->gl) cui_gl_abandon(app->gl);
     return -1;
 }
 
