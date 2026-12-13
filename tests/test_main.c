@@ -6933,6 +6933,21 @@ static void test_theme(void) {
     /* idle when nothing moves */
     run(ui, build_empty, NULL, 5);
     CHECK(!cui_needs_redraw(ui));
+    /* customized control heights survive mode and accent switches */
+    cui_theme *th = cui_theme_get(ui);
+    th->control_sm = 34;
+    th->control_md = 44;
+    th->control_lg = 52;
+    cui_set_theme(ui, CUI_THEME_LIGHT);
+    run(ui, build_empty, NULL, 60);
+    CHECK_NEAR(cui_theme_get(ui)->control_sm, 34.0f, 0.01f);
+    CHECK_NEAR(cui_theme_get(ui)->control_md, 44.0f, 0.01f);
+    CHECK_NEAR(cui_theme_get(ui)->control_lg, 52.0f, 0.01f);
+    cui_set_accent(ui, CUI_ACCENT_CORAL);
+    run(ui, build_empty, NULL, 60);
+    CHECK_NEAR(cui_theme_get(ui)->control_sm, 34.0f, 0.01f);
+    CHECK_NEAR(cui_theme_get(ui)->control_md, 44.0f, 0.01f);
+    CHECK_NEAR(cui_theme_get(ui)->control_lg, 52.0f, 0.01f);
     cui_destroy(ui);
 }
 
