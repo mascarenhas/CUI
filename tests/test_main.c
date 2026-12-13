@@ -6867,6 +6867,444 @@ static void test_virtual_list(void) {
 
 static void build_empty(cui_ctx *ui, void *u) { (void)u; cui_text(ui, "x"); }
 
+typedef struct {
+    int clicks;
+    int right_edge_clicks;
+    float slider_val;
+    int slider_changes;
+    char text[64];
+    bool horizontal;
+    bool show_scroll;
+    bool use_touch_region;
+    bool yield_scroll;
+    bool claim_on_press;
+    bool raw_canvas_down;
+    int wheel_events;
+    float wheel_sum;
+    cui_rect name_r, slider_r, edge_r, canvas_r, out_r, first_item_r;
+} tg_scene;
+
+typedef struct { bool use_touch_region, yield_scroll; } tg_paint_cfg;
+
+static void paint_tg_canvas(cui_ctx *ui, cui_rect r, void *u) {
+    tg_paint_cfg *cfg = u;
+    cui_wheel_region(ui, cui_make_id(ui, "tg_canvas"), r);
+    if (cfg->use_touch_region) cui_touch_region(ui, r, cfg->yield_scroll);
+}
+
+static void build_tg_scroll_scene(cui_ctx *ui, void *u) {
+    tg_scene *s = u;
+    if (!s->show_scroll) {
+        if (cui_button(ui, "Outside")) s->clicks++;
+        s->out_r = cui_last_rect(ui);
+        return;
+    }
+    cui_scroll_opts so = { .id = "tg_scroll", .width = CUI_PX(240), .height = CUI_PX(160), .horizontal = s->horizontal };
+    cui_scroll_begin(ui, &so);
+    if (s->horizontal) {
+        cui_row_begin(ui, &(cui_box){ .gap = 8 });
+        for (int i = 0; i < 12; i++) {
+            char lbl[32];
+            snprintf(lbl, sizeof lbl, "HItem %d", i);
+            cui_button_ex(ui, lbl, &(cui_button_opts){ .width = CUI_PX(80) });
+            if (i == 0) s->first_item_r = cui_last_rect(ui);
+        }
+        cui_box_end(ui);
+    } else {
+        cui_input_ex(ui, "Name", s->text, sizeof s->text, NULL);
+        s->name_r = cui_last_rect(ui);
+        if (cui_slider_ex(ui, "Zoom", &s->slider_val, 0.0f, 100.0f, NULL)) s->slider_changes++;
+        s->slider_r = cui_last_rect(ui);
+        cui_row_begin(ui, &(cui_box){ .width = CUI_FILL });
+        cui_spacer(ui);
+        if (cui_button_ex(ui, "EdgeBtn", &(cui_button_opts){ .width = CUI_PX(36) })) s->right_edge_clicks++;
+        s->edge_r = cui_last_rect(ui);
+        cui_box_end(ui);
+        if (s->use_touch_region) {
+            tg_paint_cfg cfg = { s->use_touch_region, s->yield_scroll };
+            cui_canvas_result cr = cui_canvas_ex(ui, "tg_canvas", CUI_PX(200), CUI_PX(80), paint_tg_canvas, &cfg, sizeof cfg, NULL);
+            s->canvas_r = cui_last_rect(ui);
+            if (s->claim_on_press && cui_touch_pressed(ui, 0)) cui_touch_claim(ui);
+            if (cr.pressed) s->raw_canvas_down = true;
+            cui_vec2 wd;
+            if (cui_wheel_take(ui, cui_make_id(ui, "tg_canvas"), &wd)) { s->wheel_events++; s->wheel_sum += wd.y; }
+        }
+        for (int i = 0; i < 16; i++) {
+            char lbl[32];
+            snprintf(lbl, sizeof lbl, "Row %d", i);
+            if (cui_button(ui, lbl)) s->clicks++;
+            if (i == 0) s->first_item_r = cui_last_rect(ui);
+        }
+    }
+    cui_scroll_end(ui);
+}
+
+static void build_tg_plain_canvas(cui_ctx *ui, void *u) {
+    tg_scene *s = u;
+    tg_paint_cfg cfg = { s->use_touch_region, s->yield_scroll };
+    cui_canvas_result cr = cui_canvas_ex(ui, "tg_canvas", CUI_PX(240), CUI_PX(160), paint_tg_canvas, &cfg, sizeof cfg, NULL);
+    if (cr.pressed) s->raw_canvas_down = true;
+    cui_vec2 wd;
+    if (cui_wheel_take(ui, cui_make_id(ui, "tg_canvas"), &wd)) { s->wheel_events++; s->wheel_sum += wd.y; }
+    if (cui_button(ui, "PadBtn")) s->clicks++;
+}
+
+typedef struct {
+    bool in_scroll;
+    int a_clicks, b_clicks;
+    cui_rect a_r, b_r;
+} tg_rollover_scene;
+
+static void build_tg_rollover_scene(cui_ctx *ui, void *u) {
+    tg_rollover_scene *s = u;
+    if (s->in_scroll) {
+        cui_scroll_opts so = { .id = "ro_scroll", .width = CUI_PX(240), .height = CUI_PX(120) };
+        cui_scroll_begin(ui, &so);
+    }
+    if (cui_button(ui, "Btn A")) s->a_clicks++;
+    s->a_r = cui_last_rect(ui);
+    if (cui_button(ui, "Btn B")) s->b_clicks++;
+    s->b_r = cui_last_rect(ui);
+    if (s->in_scroll) {
+        for (int i = 0; i < 8; i++) {
+            char lbl[24];
+            snprintf(lbl, sizeof lbl, "Filler %d", i);
+            cui_button(ui, lbl);
+        }
+        cui_scroll_end(ui);
+    }
+}
+
+static void test_touch_gestures(void) {
+    printf("interaction: touch gestures, scroll inertia, disambiguation, pen/palm\n");
+    cui_ctx *ui = new_ctx();
+    cui_set_reduced_motion(ui, false);
+    cui_set_touch_gestures(ui, true);
+    tg_scene s;
+    memset(&s, 0, sizeof s);
+    s.slider_val = 50.0f;
+    s.show_scroll = true;
+    run(ui, build_tg_scroll_scene, &s, 2);
+
+    /* 1. Pointer kind: PEN persists across mouse-API events, touch switches to TOUCH, mouse restores MOUSE */
+    CHECK(cui_last_pointer_kind(ui) == CUI_POINTER_MOUSE);
+    cui_input_pointer_kind(ui, CUI_POINTER_PEN);
+    cui_input_mouse_move(ui, 10, 10);
+    CHECK(cui_last_pointer_kind(ui) == CUI_POINTER_PEN);
+    cui_input_touch(ui, 0, true, 10, 10);
+    cui_input_touch_cancel(ui, 0);
+    run(ui, build_tg_scroll_scene, &s, 1);
+    CHECK(cui_last_pointer_kind(ui) == CUI_POINTER_TOUCH);
+    cui_input_pointer_kind(ui, CUI_POINTER_MOUSE);
+    cui_input_mouse_move(ui, 12, 12);
+    CHECK(cui_last_pointer_kind(ui) == CUI_POINTER_MOUSE);
+
+    /* 2. Vertical drag starting over text field scrolls with inertia without focusing field or mutating slider */
+    float sx = s.name_r.x + 20, sy = s.name_r.y + 10;
+    float y0 = s.name_r.y;
+    cui_input_touch(ui, 0, true, sx, sy);
+    run(ui, build_tg_scroll_scene, &s, 1);
+    CHECK(!cui_wants_keyboard(ui));
+    for (int k = 1; k <= 6; k++) {
+        cui_input_touch_move(ui, 0, sx, sy - (float)(k * 12));
+        run(ui, build_tg_scroll_scene, &s, 1);
+    }
+    float y_after_drag = s.name_r.y;
+    CHECK(y0 - y_after_drag > 40.0f);
+    CHECK(!cui_wants_keyboard(ui));
+    cui_input_touch(ui, 0, false, sx, sy - 72.0f);
+    run(ui, build_tg_scroll_scene, &s, 1);
+    CHECK(cui_needs_redraw(ui));
+    /* inertia coasts further in the drag direction */
+    run(ui, build_tg_scroll_scene, &s, 5);
+    float y_after_coast = s.name_r.y;
+    CHECK(y_after_drag - y_after_coast > 5.0f);
+
+    /* 3. Catching a coasting fling stops inertia, does NOT tap, and allows immediate continued drag */
+    int clicks_before = s.clicks;
+    cui_input_touch(ui, 0, true, 80, 100);
+    run(ui, build_tg_scroll_scene, &s, 2);
+    float y_caught = s.name_r.y;
+    cui_input_touch_move(ui, 0, 80, 70);
+    run(ui, build_tg_scroll_scene, &s, 2);
+    CHECK(y_caught - s.name_r.y > 20.0f);
+    cui_input_touch(ui, 0, false, 80, 70);
+    run(ui, build_tg_scroll_scene, &s, 1);
+    CHECK(s.clicks == clicks_before);
+
+    /* 4. Right-edge tap inside 12-pt scrollbar strip hits the button, not the hidden scrollbar */
+    cui_scroll_to(ui, "tg_scroll", 0);
+    run(ui, build_tg_scroll_scene, &s, 30);
+    float ex = s.edge_r.x + s.edge_r.w - 4.0f, ey = s.edge_r.y + s.edge_r.h * 0.5f;
+    cui_input_touch(ui, 0, true, ex, ey);
+    cui_input_touch(ui, 0, false, ex, ey);
+    run(ui, build_tg_scroll_scene, &s, 1);
+    CHECK(s.right_edge_clicks == 1);
+    /* next frame clears synthesized touch hover */
+    run(ui, build_tg_scroll_scene, &s, 1);
+    CHECK(!cui_wants_mouse(ui));
+
+    /* 5. Cancel never taps, and slot 0 works again immediately on next frame (tcancelled cleared) */
+    cui_input_touch(ui, 0, true, ex, ey);
+    run(ui, build_tg_scroll_scene, &s, 1);
+    cui_input_touch_cancel(ui, 0);
+    run(ui, build_tg_scroll_scene, &s, 1);
+    CHECK(s.right_edge_clicks == 1);
+    cui_input_touch(ui, 0, true, ex, ey);
+    cui_input_touch(ui, 0, false, ex, ey);
+    run(ui, build_tg_scroll_scene, &s, 1);
+    CHECK(s.right_edge_clicks == 2);
+
+    /* 6. Tapped-edit flag: true ONLY when tapping already-focused edit, false when tapping a button */
+    cui_input_touch(ui, 0, true, s.name_r.x + 15, s.name_r.y + 10);
+    cui_input_touch(ui, 0, false, s.name_r.x + 15, s.name_r.y + 10);
+    run(ui, build_tg_scroll_scene, &s, 1);
+    CHECK(cui_wants_keyboard(ui));
+    CHECK(!cui_touch_tapped_edit(ui)); /* rising edge, not previously focused */
+    cui_input_touch(ui, 0, true, s.name_r.x + 15, s.name_r.y + 10);
+    cui_input_touch(ui, 0, false, s.name_r.x + 15, s.name_r.y + 10);
+    run(ui, build_tg_scroll_scene, &s, 1);
+    CHECK(cui_touch_tapped_edit(ui));  /* re-tapping focused edit */
+    cui_input_touch(ui, 0, true, ex, ey);
+    cui_input_touch(ui, 0, false, ex, ey);
+    run(ui, build_tg_scroll_scene, &s, 1);
+    CHECK(!cui_touch_tapped_edit(ui)); /* button tap must NOT set tapped_edit */
+
+    /* 7. Slider directional lock: vertical scroll leaves value unchanged; horizontal drag moves slider */
+    s.slider_val = 50.0f;
+    s.slider_changes = 0;
+    run(ui, build_tg_scroll_scene, &s, 1);
+    float slx = s.slider_r.x + s.slider_r.w * 0.5f, sly = s.slider_r.y + s.slider_r.h * 0.5f;
+    cui_input_touch(ui, 0, true, slx, sly);
+    run(ui, build_tg_scroll_scene, &s, 1);
+    cui_input_touch_move(ui, 0, slx, sly - 24.0f);
+    run(ui, build_tg_scroll_scene, &s, 1);
+    cui_input_touch(ui, 0, false, slx, sly - 24.0f);
+    run(ui, build_tg_scroll_scene, &s, 1);
+    CHECK_NEAR(s.slider_val, 50.0f, 0.001f);
+    CHECK(s.slider_changes == 0);
+    cui_scroll_to(ui, "tg_scroll", 0);
+    run(ui, build_tg_scroll_scene, &s, 30);
+    slx = s.slider_r.x + s.slider_r.w * 0.5f; sly = s.slider_r.y + s.slider_r.h * 0.5f;
+    cui_input_touch(ui, 0, true, slx, sly);
+    run(ui, build_tg_scroll_scene, &s, 1);
+    cui_input_touch_move(ui, 0, s.slider_r.x + s.slider_r.w * 0.85f, sly);
+    run(ui, build_tg_scroll_scene, &s, 1);
+    cui_input_touch(ui, 0, false, s.slider_r.x + s.slider_r.w * 0.85f, sly);
+    run(ui, build_tg_scroll_scene, &s, 1);
+    CHECK(s.slider_val > 75.0f);
+
+    /* 8. Focus loss while holding a button under touch releases off-canvas (NO click) & clears touches */
+    s.show_scroll = false;
+    s.clicks = 0;
+    run(ui, build_tg_scroll_scene, &s, 2);
+    cui_input_touch(ui, 0, true, s.out_r.x + 10, s.out_r.y + 10);
+    run(ui, build_tg_scroll_scene, &s, 1);
+    CHECK(cui_touch_count(ui) == 1 && cui_mouse_down(ui, CUI_MOUSE_LEFT));
+    cui_input_focus(ui, false);
+    run(ui, build_tg_scroll_scene, &s, 1);
+    CHECK(cui_touch_count(ui) == 0);
+    CHECK(s.clicks == 0);
+    cui_input_focus(ui, true);
+
+    /* 9. Pen + palm isolation (X-1): palm touch while pen holds left button neither moves pointer nor releases pen */
+    cui_input_pointer_kind(ui, CUI_POINTER_PEN);
+    cui_input_mouse_move(ui, 40, 40);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+    run(ui, build_tg_scroll_scene, &s, 1);
+    cui_input_touch(ui, 0, true, 180, 180);
+    run(ui, build_tg_scroll_scene, &s, 1);
+    CHECK_NEAR(cui_mouse_pos(ui).x, 40.0f, 0.01f);
+    CHECK(cui_mouse_down(ui, CUI_MOUSE_LEFT));
+    CHECK(cui_last_pointer_kind(ui) == CUI_POINTER_PEN);
+    cui_input_touch(ui, 0, false, 180, 180);
+    run(ui, build_tg_scroll_scene, &s, 1);
+    CHECK(cui_mouse_down(ui, CUI_MOUSE_LEFT));
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    run(ui, build_tg_scroll_scene, &s, 1);
+
+    /* 10. Wheel region vs touch_region pinch fallback, plus yield_scroll + claim_touch */
+    tg_scene p;
+    memset(&p, 0, sizeof p);
+    run(ui, build_tg_plain_canvas, &p, 2);
+    /* Non-raw canvas: 2-finger spread produces synthetic wheel */
+    cui_input_touch(ui, 0, true, 80, 80);
+    cui_input_touch(ui, 1, true, 120, 80);
+    run(ui, build_tg_plain_canvas, &p, 1);
+    cui_input_touch_move(ui, 0, 50, 80);
+    cui_input_touch_move(ui, 1, 150, 80);
+    run(ui, build_tg_plain_canvas, &p, 1);
+    CHECK(p.wheel_events >= 1 && p.wheel_sum > 0.5f);
+    cui_input_touch(ui, 0, false, 50, 80);
+    cui_input_touch(ui, 1, false, 150, 80);
+    run(ui, build_tg_plain_canvas, &p, 1);
+
+    /* Raw touch_region: 2-finger spread produces ZERO synthetic wheel */
+    p.use_touch_region = true;
+    p.wheel_events = 0; p.wheel_sum = 0;
+    run(ui, build_tg_plain_canvas, &p, 2);
+    cui_input_touch(ui, 0, true, 80, 80);
+    cui_input_touch(ui, 1, true, 120, 80);
+    run(ui, build_tg_plain_canvas, &p, 1);
+    cui_input_touch_move(ui, 0, 50, 80);
+    cui_input_touch_move(ui, 1, 150, 80);
+    run(ui, build_tg_plain_canvas, &p, 1);
+    CHECK(p.wheel_events == 0);
+    cui_input_touch(ui, 0, false, 50, 80);
+    cui_input_touch(ui, 1, false, 150, 80);
+    run(ui, build_tg_plain_canvas, &p, 1);
+
+    /* Wheel-only canvas (no cui_scroll_begin): 1-finger touch goes directly to DIRECT, not scroll */
+    p.use_touch_region = false;
+    p.raw_canvas_down = false;
+    run(ui, build_tg_plain_canvas, &p, 2);
+    cui_input_touch(ui, 0, true, 80, 80);
+    run(ui, build_tg_plain_canvas, &p, 1);
+    CHECK(p.raw_canvas_down);
+    cui_input_touch(ui, 0, false, 80, 80);
+    run(ui, build_tg_plain_canvas, &p, 1);
+
+    /* Vanishing scroll area mid-drag resets cleanly to IDLE without crash or stuck state */
+    memset(&s, 0, sizeof s);
+    s.show_scroll = true;
+    run(ui, build_tg_scroll_scene, &s, 2);
+    cui_input_touch(ui, 0, true, 80, 120);
+    run(ui, build_tg_scroll_scene, &s, 1);
+    cui_input_touch_move(ui, 0, 80, 80);
+    run(ui, build_tg_scroll_scene, &s, 1);
+    s.show_scroll = false;
+    run(ui, build_tg_scroll_scene, &s, 2);
+    cui_input_touch(ui, 0, false, 80, 80);
+    run(ui, build_tg_scroll_scene, &s, 1);
+    s.clicks = 0;
+    cui_input_touch(ui, 0, true, s.out_r.x + 10, s.out_r.y + 10);
+    cui_input_touch(ui, 0, false, s.out_r.x + 10, s.out_r.y + 10);
+    run(ui, build_tg_scroll_scene, &s, 1);
+    CHECK(s.clicks == 1);
+
+    /* yield_scroll + claim_touch promotes PENDING->DIRECT next begin_frame */
+    memset(&s, 0, sizeof s);
+    s.show_scroll = true; s.use_touch_region = true; s.yield_scroll = true; s.claim_on_press = true;
+    run(ui, build_tg_scroll_scene, &s, 2);
+    cui_input_touch(ui, 0, true, s.canvas_r.x + 20, s.canvas_r.y + 20);
+    run(ui, build_tg_scroll_scene, &s, 1); /* app calls cui_touch_claim(ui) */
+    cui_input_touch_move(ui, 0, s.canvas_r.x + 20, s.canvas_r.y + 45);
+    run(ui, build_tg_scroll_scene, &s, 1); /* promoted to DIRECT before compute_hot */
+    CHECK(s.raw_canvas_down);
+    cui_input_touch(ui, 0, false, s.canvas_r.x + 20, s.canvas_r.y + 45);
+    run(ui, build_tg_scroll_scene, &s, 1);
+
+    /* 11. Reduced motion disables inertia */
+    cui_ctx *ui_rm = new_ctx();
+    cui_set_reduced_motion(ui_rm, true);
+    cui_set_touch_gestures(ui_rm, true);
+    tg_scene rms;
+    memset(&rms, 0, sizeof rms);
+    rms.show_scroll = true;
+    run(ui_rm, build_tg_scroll_scene, &rms, 2);
+    cui_input_touch(ui_rm, 0, true, 80, 120);
+    run(ui_rm, build_tg_scroll_scene, &rms, 1);
+    for (int k = 1; k <= 4; k++) {
+        cui_input_touch_move(ui_rm, 0, 80, 120.0f - (float)(k * 16));
+        run(ui_rm, build_tg_scroll_scene, &rms, 1);
+    }
+    cui_input_touch(ui_rm, 0, false, 80, 56.0f);
+    run(ui_rm, build_tg_scroll_scene, &rms, 2);
+    float rm_y = rms.name_r.y;
+    run(ui_rm, build_tg_scroll_scene, &rms, 5);
+    CHECK_NEAR(rms.name_r.y, rm_y, 0.01f);
+    cui_destroy(ui_rm);
+
+    /* 12. Horizontal LTR and RTL fling direction */
+    cui_ctx *ui_h = new_ctx();
+    cui_set_reduced_motion(ui_h, false);
+    cui_set_touch_gestures(ui_h, true);
+    tg_scene hs;
+    memset(&hs, 0, sizeof hs);
+    hs.show_scroll = true; hs.horizontal = true;
+    run(ui_h, build_tg_scroll_scene, &hs, 2);
+    float ltr_x0 = hs.first_item_r.x;
+    cui_input_touch(ui_h, 0, true, 180, 24);
+    run(ui_h, build_tg_scroll_scene, &hs, 1);
+    for (int k = 1; k <= 5; k++) {
+        cui_input_touch_move(ui_h, 0, 180.0f - (float)(k * 16), 24);
+        run(ui_h, build_tg_scroll_scene, &hs, 1);
+    }
+    run(ui_h, build_tg_scroll_scene, &hs, 1);
+    float ltr_x1 = hs.first_item_r.x;
+    CHECK(ltr_x0 - ltr_x1 > 40.0f);
+    cui_input_touch(ui_h, 0, false, 100, 24);
+    run(ui_h, build_tg_scroll_scene, &hs, 6);
+    CHECK(ltr_x1 - hs.first_item_r.x > 5.0f);
+    cui_destroy(ui_h);
+
+    cui_ctx *ui_rtl = cui_create(&(cui_ctx_desc){ .renderer = cui_sw_iface(g_sw), .direction = CUI_DIRECTION_RTL });
+    cui_set_viewport(ui_rtl, 800, 600, 1);
+    cui_set_reduced_motion(ui_rtl, false);
+    cui_set_touch_gestures(ui_rtl, true);
+    memset(&hs, 0, sizeof hs);
+    hs.show_scroll = true; hs.horizontal = true;
+    run(ui_rtl, build_tg_scroll_scene, &hs, 2);
+    float rtl_x0 = hs.first_item_r.x;
+    cui_input_touch(ui_rtl, 0, true, 600, 24);
+    run(ui_rtl, build_tg_scroll_scene, &hs, 1);
+    for (int k = 1; k <= 5; k++) {
+        cui_input_touch_move(ui_rtl, 0, 600.0f + (float)(k * 16), 24);
+        run(ui_rtl, build_tg_scroll_scene, &hs, 1);
+    }
+    run(ui_rtl, build_tg_scroll_scene, &hs, 1);
+    float rtl_x1 = hs.first_item_r.x;
+    CHECK(rtl_x1 - rtl_x0 > 40.0f);
+    cui_input_touch(ui_rtl, 0, false, 680, 24);
+    run(ui_rtl, build_tg_scroll_scene, &hs, 6);
+    CHECK(hs.first_item_r.x - rtl_x1 > 5.0f);
+    cui_destroy(ui_rtl);
+
+    /* 13. Same-frame lift-A + land-B rollover (outside and inside scroll; hold, two-thumb overlap, and tap) */
+    for (int mode = 0; mode < 2; mode++) {
+        cui_ctx *ui_ro = new_ctx();
+        cui_set_touch_gestures(ui_ro, true);
+        tg_rollover_scene ro;
+        memset(&ro, 0, sizeof ro);
+        ro.in_scroll = (mode == 1);
+        run(ui_ro, build_tg_rollover_scene, &ro, 2);
+        float ax = ro.a_r.x + 10.0f, ay = ro.a_r.y + 10.0f;
+        float bx = ro.b_r.x + 10.0f, by = ro.b_r.y + 10.0f;
+        /* Finger 0 down on A, then same-frame finger 0 up + finger 1 down on B (held, then released) */
+        cui_input_touch(ui_ro, 0, true, ax, ay);
+        run(ui_ro, build_tg_rollover_scene, &ro, 1);
+        cui_input_touch(ui_ro, 0, false, ax, ay);
+        cui_input_touch(ui_ro, 1, true, bx, by);
+        run(ui_ro, build_tg_rollover_scene, &ro, 1);
+        run(ui_ro, build_tg_rollover_scene, &ro, 1);
+        cui_input_touch(ui_ro, 1, false, bx, by);
+        run(ui_ro, build_tg_rollover_scene, &ro, 1);
+        CHECK(ro.a_clicks == 1 && ro.b_clicks == 1);
+        /* Two-thumb overlap: finger 1 lands BEFORE finger 0 lifts in the same frame */
+        ro.a_clicks = 0; ro.b_clicks = 0;
+        cui_input_touch(ui_ro, 0, true, ax, ay);
+        run(ui_ro, build_tg_rollover_scene, &ro, 1);
+        cui_input_touch(ui_ro, 1, true, bx, by);
+        cui_input_touch(ui_ro, 0, false, ax, ay);
+        run(ui_ro, build_tg_rollover_scene, &ro, 1);
+        cui_input_touch(ui_ro, 1, false, bx, by);
+        run(ui_ro, build_tg_rollover_scene, &ro, 1);
+        CHECK(ro.a_clicks == 1 && ro.b_clicks == 1);
+        /* Same-frame lift-A + land-B + lift-B (single-frame rollover tap) */
+        ro.a_clicks = 0; ro.b_clicks = 0;
+        cui_input_touch(ui_ro, 0, true, ax, ay);
+        run(ui_ro, build_tg_rollover_scene, &ro, 1);
+        cui_input_touch(ui_ro, 0, false, ax, ay);
+        cui_input_touch(ui_ro, 1, true, bx, by);
+        cui_input_touch(ui_ro, 1, false, bx, by);
+        run(ui_ro, build_tg_rollover_scene, &ro, 2);
+        CHECK(ro.a_clicks == 1 && ro.b_clicks == 1);
+        cui_destroy(ui_ro);
+    }
+
+    cui_destroy(ui);
+}
+
 static void test_theme(void) {
     printf("theme: switching modes and accents\n");
     cui_ctx *ui = cui_create(&(cui_ctx_desc){ .renderer = cui_sw_iface(g_sw) });
@@ -14369,6 +14807,7 @@ int main(void) {
     test_punctuation_keys();
     test_click_on_press();
     test_click_on_press_scope_overflow();
+    test_touch_gestures();
     test_stress();
     test_atlas_pressure();
     cui_sw_destroy(g_sw);
