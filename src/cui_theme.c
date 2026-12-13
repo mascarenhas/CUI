@@ -308,6 +308,15 @@ void cui_set_accent(cui_ctx *ui, cui_accent accent) {
 }
 cui_accent cui_get_accent(cui_ctx *ui) { return ui->accent; }
 
+void cui_set_density(cui_ctx *ui, cui_density density) {
+    if (!ui) return;
+    cui_density d = density == CUI_DENSITY_TOUCH ? CUI_DENSITY_TOUCH : CUI_DENSITY_DEFAULT;
+    if (ui->touch_cfg.density == d) return;
+    ui->touch_cfg.density = d;
+    cui_request_redraw(ui);
+}
+cui_density cui_get_density(cui_ctx *ui) { return ui ? ui->touch_cfg.density : CUI_DENSITY_DEFAULT; }
+
 cui_theme *cui_theme_get(cui_ctx *ui) { return &ui->theme; }
 
 void cui_set_reduced_motion(cui_ctx *ui, bool reduced) {

@@ -9,7 +9,12 @@
 
 float cui__control_height(cui_ctx *ui, cui_control_size s) {
     cui_theme *t = &ui->theme;
-    return s == CUI_SIZE_SM ? t->control_sm : s == CUI_SIZE_LG ? t->control_lg : t->control_md;
+    float h = s == CUI_SIZE_SM ? t->control_sm : s == CUI_SIZE_LG ? t->control_lg : t->control_md;
+    if (ui->touch_cfg.density == CUI_DENSITY_TOUCH) {
+        float floor_h = s == CUI_SIZE_LG ? 48.0f : 44.0f;
+        if (h < floor_h) h = floor_h;
+    }
+    return h;
 }
 
 

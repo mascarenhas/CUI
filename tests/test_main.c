@@ -7033,6 +7033,93 @@ static void test_missing_glyph_tofu_and_has_glyph(void) {
     cui_sw_destroy(sw);
 }
 
+typedef struct {
+    float val;
+    float lo, hi;
+    bool chk, sw, chip, acc_open, tree_open;
+    int radio, page;
+    cui_color color;
+    int slider_changed, range_changed;
+    cui_rect btn_r, sl_r, rng_r, chk_r, sw_r, chip_r, nav_r, tree_r, list_r, color_r;
+} density_scene;
+
+static void build_density_scene(cui_ctx *ui, void *u) {
+    density_scene *s = u;
+    cui_button_ex(ui, "SmallBtn", &(cui_button_opts){ .size = CUI_SIZE_SM });
+    s->btn_r = cui_last_rect(ui);
+    if (cui_slider_ex(ui, "Drift", &s->val, 0.0f, 100.0f, NULL)) s->slider_changed++;
+    s->sl_r = cui_last_rect(ui);
+    if (cui_range_slider(ui, "Span", &s->lo, &s->hi, 0.0f, 100.0f)) s->range_changed++;
+    s->rng_r = cui_last_rect(ui);
+    cui_checkbox_ex(ui, "Chk", &s->chk, NULL);
+    s->chk_r = cui_last_rect(ui);
+    cui_switch_ex(ui, "Sw", &s->sw, NULL);
+    s->sw_r = cui_last_rect(ui);
+    cui_chip_ex(ui, "Tag", &s->chip, NULL);
+    s->chip_r = cui_last_rect(ui);
+    cui_nav_item_ex(ui, "Nav", NULL);
+    s->nav_r = cui_last_rect(ui);
+    if (cui_tree_begin(ui, "Tree", &s->tree_open, NULL)) cui_tree_end(ui);
+    s->tree_r = cui_last_rect(ui);
+    cui_list_item_ex(ui, "Item", NULL);
+    s->list_r = cui_last_rect(ui);
+    cui_color_picker(ui, "Color", &s->color);
+    s->color_r = cui_last_rect(ui);
+}
+
+static void test_slider_no_drift_and_touch_density(void) {
+    printf("controls: slider zero-drift, tap-commit, and touch density\n");
+    cui_ctx *ui = new_ctx();
+    density_scene s;
+    memset(&s, 0, sizeof s);
+    s.val = 23.1f;
+    s.lo = 23.1f;
+    s.hi = 71.3f;
+
+    /* 1. Zero-drift (C-12): untouched slider and range slider never mutate *value or return true */
+    run(ui, build_density_scene, &s, 3);
+    CHECK(s.val == 23.1f);
+    CHECK(s.lo == 23.1f);
+    CHECK(s.hi == 71.3f);
+    CHECK(s.slider_changed == 0);
+    CHECK(s.range_changed == 0);
+
+    /* 2. Default density preserves desktop geometry */
+    CHECK(cui_get_density(ui) == CUI_DENSITY_DEFAULT);
+    CHECK_NEAR(s.btn_r.h, 30.0f, 0.01f);
+    CHECK_NEAR(s.sl_r.h, 22.0f, 0.01f);
+    CHECK_NEAR(s.rng_r.h, 22.0f, 0.01f);
+    CHECK_NEAR(s.chip_r.h, 30.0f, 0.01f);
+    CHECK_NEAR(s.nav_r.h, 32.0f, 0.01f);
+    CHECK_NEAR(s.tree_r.h, 30.0f, 0.01f);
+    CHECK_NEAR(s.list_r.h, 38.0f, 0.01f);
+    CHECK_NEAR(s.color_r.h, 36.0f, 0.01f);
+
+    /* 3. Touch density floors all interactive controls to >= 44 pt */
+    cui_set_density(ui, CUI_DENSITY_TOUCH);
+    CHECK(cui_get_density(ui) == CUI_DENSITY_TOUCH);
+    run(ui, build_density_scene, &s, 2);
+    CHECK(s.btn_r.h >= 44.0f);
+    CHECK(s.sl_r.h >= 44.0f);
+    CHECK(s.rng_r.h >= 44.0f);
+    CHECK(s.chk_r.h >= 44.0f);
+    CHECK(s.sw_r.h >= 44.0f);
+    CHECK(s.chip_r.h >= 44.0f && s.chip_r.w >= 44.0f);
+    CHECK(s.nav_r.h >= 44.0f);
+    CHECK(s.tree_r.h >= 44.0f);
+    CHECK(s.list_r.h >= 44.0f);
+    CHECK(s.color_r.h >= 44.0f);
+
+    /* 4. Single-frame tap-commit (mpressed + mreleased same frame) moves slider */
+    cui_input_mouse_move(ui, s.sl_r.x + s.sl_r.w * 0.8f, s.sl_r.y + s.sl_r.h * 0.5f);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    run(ui, build_density_scene, &s, 1);
+    CHECK(s.slider_changed == 1 && s.val > 70.0f);
+
+    cui_destroy(ui);
+}
+
 static void test_theme(void) {
     printf("theme: switching modes and accents\n");
     cui_ctx *ui = cui_create(&(cui_ctx_desc){ .renderer = cui_sw_iface(g_sw) });
@@ -14801,6 +14888,7 @@ int main(void) {
     test_click_on_press();
     test_click_on_press_scope_overflow();
     test_missing_glyph_tofu_and_has_glyph();
+    test_slider_no_drift_and_touch_density();
     test_stress();
     test_atlas_pressure();
     cui_sw_destroy(g_sw);

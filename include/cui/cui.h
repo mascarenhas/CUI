@@ -435,6 +435,15 @@ CUI_API void cui_set_theme(cui_ctx *ui, cui_theme_mode mode);
 CUI_API cui_theme_mode cui_get_theme_mode(cui_ctx *ui);
 CUI_API void cui_set_accent(cui_ctx *ui, cui_accent accent);
 CUI_API cui_accent cui_get_accent(cui_ctx *ui);
+
+/* Control sizing density: DEFAULT keeps desktop geometry unchanged; TOUCH
+ * floors interactive control targets to >= 44 pt (WCAG 2.2 SC 2.5.5). */
+typedef enum cui_density {
+    CUI_DENSITY_DEFAULT = 0,
+    CUI_DENSITY_TOUCH   = 1
+} cui_density;
+CUI_API void cui_set_density(cui_ctx *ui, cui_density density);
+CUI_API cui_density cui_get_density(cui_ctx *ui);
 /* The active theme. Edit it to customize; changes apply next frame. Theme
  * changes through cui_set_theme/cui_set_accent animate smoothly. */
 CUI_API cui_theme *cui_theme_get(cui_ctx *ui);

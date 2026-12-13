@@ -70,6 +70,7 @@ bool cui_accordion_begin(cui_ctx *ui, const char *title, bool *open) {
     cui_node *hn = &ui->nodes[head];
     hn->dir = CUI_ROW; hn->align = CUI_ALIGN_CENTER; hn->gap = 12;
     hn->pad[0] = hn->pad[2] = 14;
+    if (ui->touch_cfg.density == CUI_DENSITY_TOUCH) hn->min_h = 44;
     hn->w = CUI_FILL;
     hn->radius = CUI_CORNERS(CUI__R_ITEM(ui));
     cui__mark_interactive(ui, head, CUI_IF_FOCUSABLE);
@@ -150,7 +151,7 @@ bool cui_tree_begin(cui_ctx *ui, const char *label, bool *open, const cui_tree_o
     int row = cui__node_new(ui, id);
     cui_node *n = &ui->nodes[row];
     n->dir = CUI_ROW; n->align = CUI_ALIGN_CENTER; n->gap = 6;
-    n->h = CUI_PX(30);
+    n->h = CUI_PX(ui->touch_cfg.density == CUI_DENSITY_TOUCH ? 44 : 30);
     n->pad[3] = 6 + 16.0f * (float)ui->tree_depth; n->pad[1] = 8;
     n->w = CUI_FILL; n->self_align = CUI_ALIGN_STRETCH;
     n->radius = CUI_CORNERS(CUI__R_ITEM(ui));
@@ -210,7 +211,7 @@ bool cui_list_item_ex(cui_ctx *ui, const char *title, const cui_list_item_opts *
     cui_node *n = &ui->nodes[row];
     n->dir = CUI_ROW; n->align = CUI_ALIGN_CENTER; n->gap = 12;
     n->pad[0] = n->pad[2] = o->subtitle ? 10 : 8; n->pad[1] = n->pad[3] = 12;
-    n->min_h = o->subtitle ? 52 : 38;
+    n->min_h = o->subtitle ? 52 : (ui->touch_cfg.density == CUI_DENSITY_TOUCH ? 44 : 38);
     n->w = CUI_FILL; n->self_align = CUI_ALIGN_STRETCH;
     n->radius = CUI_CORNERS(CUI__R_ITEM(ui));
     n->bg = o->selected ? CUI_C(ui, ACTIVE) : cui_alpha(CUI_C(ui, HOVER), *hv);
