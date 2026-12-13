@@ -1,6 +1,6 @@
 # Icons
 
-CUI embeds 168 icons from [Lucide](https://lucide.dev) (ISC license). Each icon is a UTF-8 string, so it works on its own or inside any label:
+CUI embeds 200 icons from [Lucide](https://lucide.dev) (ISC license). Each icon is a UTF-8 string, so it works on its own or inside any label:
 
 ```c
 cui_icon(ui, CUI_ICON_ZAP, 16, CUI_COLOR_ACCENT);
@@ -56,6 +56,14 @@ cui_text(ui, CUI_ICON_CHECK " Saved");          /* inline, centered on the text 
 | `CUI_ICON_COMPASS` | `CUI_ICON_HISTORY` | `CUI_ICON_ARCHIVE` | `CUI_ICON_CIRCLE` |
 | `CUI_ICON_SQUARE_CHECK` | `CUI_ICON_SQUARE` | `CUI_ICON_SKIP_BACK` | `CUI_ICON_SKIP_FORWARD` |
 | `CUI_ICON_SHUFFLE` | `CUI_ICON_REPEAT` | `CUI_ICON_RADIO` | `CUI_ICON_AUDIO_LINES` |
+| `CUI_ICON_MOUSE_POINTER_2` | `CUI_ICON_MOUSE_POINTER` | `CUI_ICON_PAINTBRUSH` | `CUI_ICON_PAINT_BUCKET` |
+| `CUI_ICON_ERASER` | `CUI_ICON_PIPETTE` | `CUI_ICON_FLAME` | `CUI_ICON_DOOR_OPEN` |
+| `CUI_ICON_DOOR_CLOSED` | `CUI_ICON_WAVES` | `CUI_ICON_BAN` | `CUI_ICON_HAND` |
+| `CUI_ICON_LIGHTBULB` | `CUI_ICON_FLIP_HORIZONTAL` | `CUI_ICON_FLIP_HORIZONTAL_2` | `CUI_ICON_FLIP_VERTICAL` |
+| `CUI_ICON_ROTATE_CW` | `CUI_ICON_SQUARE_DASHED` | `CUI_ICON_GRID_2X2` | `CUI_ICON_TOGGLE_LEFT` |
+| `CUI_ICON_TOGGLE_RIGHT` | `CUI_ICON_FOOTPRINTS` | `CUI_ICON_PERSON_STANDING` | `CUI_ICON_ARROW_UP_FROM_LINE` |
+| `CUI_ICON_WIND` | `CUI_ICON_SKULL` | `CUI_ICON_BED` | `CUI_ICON_MOON_STAR` |
+| `CUI_ICON_SWORDS` | `CUI_ICON_MOUNTAIN` | `CUI_ICON_CROSSHAIR` | `CUI_ICON_WAND_SPARKLES` |
 
 ## Using any Lucide icon
 
