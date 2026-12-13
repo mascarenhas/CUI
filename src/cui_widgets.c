@@ -1220,11 +1220,13 @@ int cui__scroll_begin_ex(cui_ctx *ui, cui_id id, const cui_box *box, bool horizo
         if (sideways) { dx = dy; dy = 0; }
         if (dy != 0 && max_y > 0) {
             st->ty -= dy * line;
+            st->vy = 0;
             st->last_activity = ui->time;
             ui->scroll_dy = 0;
         }
         if (dx != 0 && horizontal && max_x > 0) {
             st->tx -= dx * line;
+            st->vx = 0;
             st->last_activity = ui->time;
             if (sideways) ui->scroll_dy = 0;
             else ui->scroll_dx = 0;
@@ -1240,30 +1242,64 @@ int cui__scroll_begin_ex(cui_ctx *ui, cui_id id, const cui_box *box, bool horizo
         float thumb_y = pr.y + 3 + (max_y > 0 ? st->y / max_y * track : 0);
         if (br.pressed && ui->mpressed[0]) {
             st->drag_y = true;
+            st->vx = st->vy = 0;
             st->drag_grab = (ui->my >= thumb_y && ui->my <= thumb_y + thumb_h) ? ui->my - thumb_y : thumb_h * 0.5f;
         }
         if (st->drag_y && ui->mdown[0]) {
             float ny = (ui->my - pr.y - 3 - st->drag_grab) / (track > 1 ? track : 1) * max_y;
             st->ty = st->y = cui__clampf(ny, 0, max_y);
+            st->vx = st->vy = 0;
             st->last_activity = ui->time;
         }
     }
     if (!ui->mdown[0]) st->drag_y = false;
+    /* touch-scroll inertia (skipped while actively finger-dragging this area) */
+    bool touch_dragging = (ui->tg.state == 2 && ui->tg.scroll_id == id);
+    if (!touch_dragging && (st->vx != 0.0f || st->vy != 0.0f)) {
+        if (ui->theme.motion <= 0.0f) {
+            st->vx = st->vy = 0.0f;
+        } else if (ui->step > 0.0f) {
+            const float decay_rate = 3.8f;
+            float decay = expf(-ui->step * decay_rate);
+            float k = (1.0f - decay) / decay_rate;
+            st->x += st->vx * k;
+            st->y += st->vy * k;
+            st->vx *= decay;
+            st->vy *= decay;
+            if (st->x <= 0.0f) { st->x = 0.0f; st->vx = 0.0f; }
+            else if (st->x >= max_x) { st->x = max_x; st->vx = 0.0f; }
+            if (st->y <= 0.0f) { st->y = 0.0f; st->vy = 0.0f; }
+            else if (st->y >= max_y) { st->y = max_y; st->vy = 0.0f; }
+            if (fabsf(st->vx) < 12.0f) st->vx = 0.0f;
+            if (fabsf(st->vy) < 12.0f) st->vy = 0.0f;
+            st->tx = st->x;
+            st->ty = st->y;
+            st->last_activity = ui->time;
+            if (st->vx != 0.0f || st->vy != 0.0f) ui->animating = true;
+        } else {
+            ui->animating = true;
+        }
+    }
     st->ty = cui__clampf(st->ty, 0, max_y);
     st->tx = cui__clampf(st->tx, 0, max_x);
-    cui__tween(ui, &st->y, st->ty, 0.14f);
-    cui__tween(ui, &st->x, st->tx, 0.14f);
-    if (fabsf(st->y - st->ty) < 0.25f) st->y = st->ty;
-    if (fabsf(st->x - st->tx) < 0.25f) st->x = st->tx;
+    if (touch_dragging) {
+        st->y = st->ty;
+        st->x = st->tx;
+    } else {
+        cui__tween(ui, &st->y, st->ty, 0.14f);
+        cui__tween(ui, &st->x, st->tx, 0.14f);
+        if (fabsf(st->y - st->ty) < 0.25f) st->y = st->ty;
+        if (fabsf(st->x - st->tx) < 0.25f) st->x = st->tx;
+    }
     bool recent = st->last_activity > 0 && ui->time - st->last_activity < 0.9;
-    bool show = recent || st->hover_bar || st->drag_y;
+    bool show = recent || st->hover_bar || st->drag_y || touch_dragging;
     if (recent) cui__wakeup_after(ui, (float)(0.9 - (ui->time - st->last_activity)) + 0.01f);
     cui__tween(ui, &st->bar_t, show ? 1.0f : 0.0f, show ? 0.12f : 0.3f);
 
     int i = cui__node_new(ui, id);
     cui_node *n = &ui->nodes[i];
     cui__apply_box(ui, n, box);
-    n->flags |= CUI_NF_SCROLL_Y | (horizontal ? CUI_NF_SCROLL_X : 0);
+    n->flags |= CUI_NF_SCROLL_Y | (horizontal ? CUI_NF_SCROLL_X : 0) | CUI_HIT_TOUCH_SCROLL;
     float s = ui->scale;
     n->scroll_y = roundf(st->y * s) / s;
     n->scroll_x = roundf(st->x * s) / s;
@@ -1331,7 +1367,7 @@ void cui__paint_scrollbars(cui_ctx *ui, cui_node *n, cui_rect clip) {
     }
     if (max_y > 0.5f) {
         cui_rect zone = { r.x + r.w - CUI__BAR_ZONE, r.y, CUI__BAR_ZONE, r.h };
-        cui__paint_add_hit(ui, n->id ^ 0x5C5C5C5Cu, cui__rect_intersect(zone, clip), CUI_NF_INTERACTIVE);
+        cui__paint_add_hit(ui, n->id ^ 0x5C5C5C5Cu, cui__rect_intersect(zone, clip), CUI_NF_INTERACTIVE | CUI_NF_SCROLLBAR);
         if (st->bar_t > 0.01f) {
             float thumb_h = CUI_MAX(28.0f, r.h * r.h / st->content_h);
             float track = r.h - thumb_h - 6;
@@ -1380,6 +1416,7 @@ void cui_scroll_end(cui_ctx *ui) { cui__scroll_end_ex(ui); }
 void cui_scroll_to(cui_ctx *ui, const char *scroll_id, float y) {
     cui_scroll_state *st = cui_state(ui, cui_make_id(ui, scroll_id), sizeof *st);
     st->ty = y < 0 ? 0 : y;
+    st->vx = st->vy = 0;
 }
 
 /* Scrolls a scroll area the least that shows a row laid out last frame: not at all when
@@ -1391,8 +1428,8 @@ void cui__scroll_reveal(cui_ctx *ui, cui_id scroll_id, cui_id row_id) {
     cui_rect r = cui__prev_rect(ui, row_id), c = cui__prev_rect(ui, scroll_id);
     cui_scroll_state *ss = cui_state(ui, scroll_id, sizeof *ss);
     float top = r.y - c.y + ss->laid_y - ss->ty;   /* below the top of the view, at the target */
-    if (top < 0 || r.h > c.h) ss->ty += top;
-    else if (top + r.h > c.h) ss->ty += top + r.h - c.h;
+    if (top < 0 || r.h > c.h) { ss->ty += top; ss->vy = 0; }
+    else if (top + r.h > c.h) { ss->ty += top + r.h - c.h; ss->vy = 0; }
     if (ss->ty < 0) ss->ty = 0;
 }
 

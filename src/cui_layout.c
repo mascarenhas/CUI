@@ -1024,7 +1024,8 @@ static void cui__paint_node(cui_ctx *ui, int i, cui_rect clip) {
     if (xf) cui__push_xform(ui, n->scale, r.x + r.w * 0.5f, r.y + r.h * 0.5f, n->opacity, n->tx, n->ty);
     if (n->flags & (CUI_NF_INTERACTIVE | CUI_NF_BLOCKER | CUI_NF_HIT_OPAQUE | CUI_NF_SCROLL_X | CUI_NF_SCROLL_Y)) {
         cui_rect hr = (n->flags & CUI_NF_BLOCKER) ? r : cui__rect_intersect(cui__xform_rect(ui, r), clip);
-        cui__add_hit(ui, n->id, hr, n->flags);
+        uint32_t hflags = n->flags | (n->rtl ? CUI_HIT_SCROLL_RTL : 0u);
+        cui__add_hit(ui, n->id, hr, hflags);
     }
     if (n->elevation) cui__draw_elevation(ui, r, n->radius, n->elevation, n->elevation_alpha);
     /* a clipping box draws its outline over its children, so a header or a
@@ -1120,6 +1121,15 @@ float cui__chart_pan_delta(cui_ctx *ui) {
 
 void cui_wheel_region(cui_ctx *ui, cui_id id, cui_rect rect) {
     if (!cui_is_disabled(ui)) cui__paint_wheel_hit(ui, id, rect);   /* a disabled canvas leaves the wheel to the page */
+}
+
+void cui_touch_region(cui_ctx *ui, cui_rect rect, bool yield_scroll) {
+    if (!ui || cui_is_disabled(ui) || ui->dl.clip_depth <= 0) return;
+    cui_rect clip = ui->dl.clip_stack[ui->dl.clip_depth - 1];
+    float s = ui->scale > 0 ? ui->scale : 1.0f;
+    cui_rect cp = { clip.x / s, clip.y / s, clip.w / s, clip.h / s };
+    uint32_t hflags = CUI_HIT_RAW_TOUCH | (yield_scroll ? CUI_HIT_TOUCH_YIELD : 0u);
+    cui__add_hit(ui, 0, cui__rect_intersect(cui__xform_rect(ui, rect), cp), hflags);
 }
 
 void cui__paint(cui_ctx *ui) {

@@ -335,6 +335,27 @@ CUI_API bool cui_touch_down(cui_ctx *ui, int finger);
 CUI_API bool cui_touch_pressed(cui_ctx *ui, int finger);   /* landed this frame */
 CUI_API bool cui_touch_released(cui_ctx *ui, int finger);  /* lifted this frame */
 CUI_API cui_vec2 cui_touch_pos(cui_ctx *ui, int finger);
+
+/* Pointer kind of the most recent input event. Calling cui_input_pointer_kind
+ * sets the kind carried by subsequent mouse-API events (MOUSE or PEN; default MOUSE). */
+typedef enum cui_pointer_kind {
+    CUI_POINTER_MOUSE = 0,
+    CUI_POINTER_TOUCH = 1,
+    CUI_POINTER_PEN   = 2
+} cui_pointer_kind;
+CUI_API void cui_input_pointer_kind(cui_ctx *ui, cui_pointer_kind kind);
+CUI_API cui_pointer_kind cui_last_pointer_kind(cui_ctx *ui);
+
+/* Opt-in touch gesture recognizer: synthesizes primary pointer taps/drags,
+ * touch-scroll with inertia inside scrollable areas, axis disambiguation, and
+ * 2-finger pinch-to-wheel fallback outside cui_touch_region areas.
+ * Default false so backends that already feed mouse alongside touch stay unchanged. */
+CUI_API void cui_set_touch_gestures(cui_ctx *ui, bool enabled);
+/* Claim the active pending single-finger touch gesture (e.g. a handle inside a
+ * yield_scroll cui_touch_region); promoted at the next cui_begin_frame before hit testing. */
+CUI_API void cui_touch_claim(cui_ctx *ui);
+/* True on the frame a touch or pen tap landed on the already-focused edit widget. */
+CUI_API bool cui_touch_tapped_edit(cui_ctx *ui);
 /* Files dragged from the OS: hover while a drag is over the window (where the
  * platform reports it), then the drop itself. Paths are UTF-8 and copied. */
 CUI_API void cui_input_file_hover(cui_ctx *ui, bool hovering, float x, float y);
@@ -5485,6 +5506,11 @@ CUI_API char *cui_frame_strdup(cui_ctx *ui, const char *s);
  * the page there. Like every hit area, the region is the one painted on the
  * previous frame. */
 CUI_API void cui_wheel_region(cui_ctx *ui, cui_id id, cui_rect rect);
+/* Mark a rectangle inside a canvas paint callback as a raw multi-touch region.
+ * Disables synthetic 2-finger pinch-to-wheel so raw cui_touch_* slots own pinch/pan.
+ * When yield_scroll is true, 1-finger drags along an enclosing scroll axis yield to
+ * the scroll area unless the app calls cui_touch_claim(). */
+CUI_API void cui_touch_region(cui_ctx *ui, cui_rect rect, bool yield_scroll);
 /* Returns the wheel aimed at a cui_wheel_region id this frame, in lines with
  * +y up as cui_input_scroll gives it, and consumes it, so call it once per
  * frame. Returns false and leaves *delta alone when no wheel came, and in a
