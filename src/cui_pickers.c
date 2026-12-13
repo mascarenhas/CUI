@@ -60,7 +60,7 @@ static bool cui__check_item(cui_ctx *ui, const char *label, const char *icon, bo
     int i = cui__node_new(ui, id);
     cui_node *n = &ui->nodes[i];
     n->dir = CUI_ROW; n->align = CUI_ALIGN_CENTER; n->gap = 10;
-    n->h = CUI_PX(32); n->pad[1] = 10; n->pad[3] = 10;
+    n->h = CUI_PX(ui->touch_cfg.density == CUI_DENSITY_TOUCH ? 44 : 32); n->pad[1] = 10; n->pad[3] = 10;
     n->w = CUI_FILL; n->self_align = CUI_ALIGN_STRETCH;
     n->radius = CUI_CORNERS(CUI_MAX(6.0f, ui->theme.radius_panel - 6.0f));
     n->bg = cui_alpha(CUI_C(ui, ACTIVE), st[0]);

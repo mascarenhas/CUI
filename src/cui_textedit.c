@@ -1030,9 +1030,10 @@ int cui__text_field(cui_ctx *ui, cui_id id, char *buf, size_t cap, const cui_inp
         }
         cui_pop_id(ui);
         cui_node *cb = &ui->nodes[ui->last_node];
-        cb->w = CUI_PX(22); cb->h = CUI_PX(22);
+        float csz = ui->touch_cfg.density == CUI_DENSITY_TOUCH ? 36.0f : 22.0f;
+        cb->w = CUI_PX(csz); cb->h = CUI_PX(csz);
         cb->ty = 0;
-        ui->nodes[box].pad[1] = 8;
+        ui->nodes[box].pad[1] = ui->touch_cfg.density == CUI_DENSITY_TOUCH ? 4 : 8;
     }
     if (o->password) {
         cui_button_opts bo;
@@ -1045,8 +1046,9 @@ int cui__text_field(cui_ctx *ui, cui_id id, char *buf, size_t cap, const cui_inp
         if (cui_icon_button_ex(ui, e->show_password ? CUI_ICON_EYE_OFF : CUI_ICON_EYE, &bo)) e->show_password = !e->show_password;
         cui_pop_id(ui);
         cui_node *cb = &ui->nodes[ui->last_node];
-        cb->w = CUI_PX(26); cb->h = CUI_PX(26);
-        ui->nodes[box].pad[1] = 6;
+        float psz = ui->touch_cfg.density == CUI_DENSITY_TOUCH ? 36.0f : 26.0f;
+        cb->w = CUI_PX(psz); cb->h = CUI_PX(psz);
+        ui->nodes[box].pad[1] = ui->touch_cfg.density == CUI_DENSITY_TOUCH ? 4 : 6;
     }
     cui__close(ui);
     if (style == CUI__FIELD_BOXED && e->focus > 0.01f && ui->focus_visible) {
@@ -1146,13 +1148,14 @@ bool cui_number_ex(cui_ctx *ui, const char *id_str, double *value, double min, d
             bo.size = CUI_SIZE_SM;
             bo.disabled = o->disabled || *value <= min;
             bo.tooltip = "Decrease";
+            float ssz = ui->touch_cfg.density == CUI_DENSITY_TOUCH ? 38.0f : 26.0f;
             cui_push_id(ui, id_str);
             if (cui_icon_button_ex(ui, CUI_ICON_MINUS, &bo)) { *value -= step; }
-            ui->nodes[ui->last_node].w = CUI_PX(26); ui->nodes[ui->last_node].h = CUI_PX(26);
+            ui->nodes[ui->last_node].w = CUI_PX(ssz); ui->nodes[ui->last_node].h = CUI_PX(ssz);
             bo.disabled = o->disabled || *value >= max;
             bo.tooltip = "Increase";
             if (cui_icon_button_ex(ui, CUI_ICON_PLUS, &bo)) { *value += step; }
-            ui->nodes[ui->last_node].w = CUI_PX(26); ui->nodes[ui->last_node].h = CUI_PX(26);
+            ui->nodes[ui->last_node].w = CUI_PX(ssz); ui->nodes[ui->last_node].h = CUI_PX(ssz);
             cui_pop_id(ui);
             cui__close(ui);
         }

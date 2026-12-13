@@ -648,6 +648,7 @@ struct cui_ctx {
     cui_theme target_theme;
     cui_theme_mode mode;
     cui_accent accent;
+    struct { cui_density density; } touch_cfg;
     bool reduced_motion;
     float theme_t;              /* theme transition progress */
     cui_theme from_theme;

@@ -259,9 +259,10 @@ bool cui_menu_item_ex(cui_ctx *ui, const char *label, const cui_menu_item_opts *
     cui__item_state *st = cui_state(ui, id, sizeof *st);
     cui__tween(ui, &st->hover, hl ? 1.0f : 0.0f, CUI__T_HIGHLIGHT);
     int i = cui__node_new(ui, id);
+    float item_h = ui->touch_cfg.density == CUI_DENSITY_TOUCH ? 44.0f : 32.0f;
     cui_node *n = &ui->nodes[i];
     n->dir = CUI_ROW; n->align = CUI_ALIGN_CENTER; n->gap = 10;
-    n->h = CUI_PX(32);
+    n->h = CUI_PX(item_h);
     n->pad[1] = 10; n->pad[3] = 10;
     n->w = CUI_FILL;
     n->self_align = CUI_ALIGN_STRETCH;
@@ -275,7 +276,7 @@ bool cui_menu_item_ex(cui_ctx *ui, const char *label, const cui_menu_item_opts *
     cui_color fg = o->danger ? CUI_C(ui, DANGER) : CUI_C(ui, FOREGROUND);
     if (o->icon) cui__icon_node(ui, o->icon, 16, o->danger ? fg : CUI_C(ui, TEXT_SECONDARY));
     float ts = o->text_size > 0 ? o->text_size : ui->theme.text_body;
-    if (o->text_size > 0) ui->nodes[i].h = CUI_PX(CUI_MAX(32.0f, roundf(cui__fs(ui, ts)) + 20));
+    if (o->text_size > 0) ui->nodes[i].h = CUI_PX(CUI_MAX(item_h, roundf(cui__fs(ui, ts)) + 20));
     int t = cui__text_node(ui, label, cui__display_len(label), o->font, cui__fs(ui, ts), fg, false);
     ui->nodes[t].line_height = 1.3f;
     ui->nodes[t].w = CUI_FILL;
@@ -1571,10 +1572,11 @@ bool cui_color_picker(cui_ctx *ui, const char *id_str, cui_color *value) {
     float *hv = cui_state(ui, id ^ 1u, sizeof(float));
     cui__tween(ui, hv, r.hovered ? 1.0f : 0.0f, CUI__T_HOVER);
     int i = cui__node_new(ui, id);
+    float cp_h = ui->touch_cfg.density == CUI_DENSITY_TOUCH ? 44.0f : 36.0f;
     cui_node *n = &ui->nodes[i];
     n->dir = CUI_ROW; n->align = CUI_ALIGN_CENTER; n->gap = 8;
-    n->h = CUI_PX(36); n->pad[1] = CUI__FIELD_PAD; n->pad[3] = 6;
-    n->radius = CUI_CORNERS(CUI__R_CONTROL(ui, 36));
+    n->h = CUI_PX(cp_h); n->pad[1] = CUI__FIELD_PAD; n->pad[3] = 6;
+    n->radius = CUI_CORNERS(CUI__R_CONTROL(ui, cp_h));
     n->bg = CUI_C(ui, SURFACE);
     n->border = 1;
     n->border_color = cui__control_edge(ui, *hv);
