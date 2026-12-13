@@ -491,6 +491,9 @@ CUI_API cui_font cui_font_load_file(cui_ctx *ui, const char *path);
 CUI_API void cui_font_set_role(cui_ctx *ui, cui_font role, cui_font font);
 /* Glyphs missing from `font` are looked up in `fallback` (e.g. CJK, emoji). */
 CUI_API void cui_font_add_fallback(cui_ctx *ui, cui_font font, cui_font fallback);
+/* Whether `font` (or its fallback chain, matching text lookup) maps `codepoint` to a real glyph.
+ * Control, invisible format, and unmapped code points return false. */
+CUI_API bool cui_font_has_glyph(cui_ctx *ui, cui_font font, uint32_t codepoint);
 
 typedef struct cui_text_metrics { float width, height, ascent, descent, line_height; } cui_text_metrics;
 /* CUI_TEXT_SHAPING optionally shapes static RTL lines; see docs/integration.md.

@@ -310,6 +310,25 @@ void cui__tt_render(cui__tt *t, int gid, float scale, unsigned char *out, int w,
 
 /* ---- glyph lookup with fallback ---- */
 
+/* Code points that draw nothing and must never become a missing-glyph box:
+ * C0/C1 controls, ASCII/Unicode space separators, line/paragraph separators,
+ * and Unicode Default_Ignorable_Code_Point (soft hyphen, joiners, bidi controls,
+ * variation selectors, BOM, fillers, tag characters). */
+static bool cui__is_invisible_cp(uint32_t cp) {
+    return cp <= 0x20u || (cp >= 0x7Fu && cp <= 0x9Fu) || cp == 0xADu ||
+           cp == 0x034Fu || cp == 0x061Cu ||
+           (cp >= 0x115Fu && cp <= 0x1160u) ||
+           (cp >= 0x17B4u && cp <= 0x17B5u) ||
+           (cp >= 0x180Bu && cp <= 0x180Fu) ||
+           (cp >= 0x2000u && cp <= 0x200Fu) ||
+           (cp >= 0x2028u && cp <= 0x202Fu) ||
+           (cp >= 0x205Fu && cp <= 0x206Fu) ||
+           cp == 0x3000u || cp == 0x3164u ||
+           (cp >= 0xFE00u && cp <= 0xFE0Fu) || cp == 0xFEFFu || cp == 0xFFA0u ||
+           (cp >= 0xE0000u && cp <= 0xE007Fu) ||
+           (cp >= 0xE0100u && cp <= 0xE01EFu);
+}
+
 static int cui__glyph_index(cui_font_data *fd, uint32_t cp) {
     if (cp < 128) return fd->gi_ascii[cp];
     return stbtt_FindGlyphIndex(&fd->info, (int)cp);
@@ -345,11 +364,25 @@ static float cui__glyph_size(cui_ctx *ui, cui_font f, cui_font gf, float size) {
     return size;
 }
 
+bool cui_font_has_glyph(cui_ctx *ui, cui_font font, uint32_t codepoint) {
+    if (!ui || codepoint > 0x10FFFFu || (codepoint >= 0xD800u && codepoint <= 0xDFFFu)) return false;
+    int f = (font >= 0 && font < 5) ? ui->roles[font]
+          : (font >= CUI__USER_FONT_BASE ? font - CUI__USER_FONT_BASE : -1);
+    if (f < 0 || f >= ui->font_count) return false;
+    if (codepoint == ' ') return cui__glyph_index(&ui->fonts[f], ' ') > 0;
+    if (cui__is_invisible_cp(codepoint)) return false;
+    cui_font gf; int gi;
+    cui__find_glyph(ui, f, codepoint, &gf, &gi);
+    return gf >= 0 && gi > 0;
+}
+
 static float cui__advance_em(cui_font_data *fd, int gi, uint32_t cp) {
     if (cp < 128 && fd->gi_ascii[cp] == gi) return fd->adv_ascii[cp];
     int adv, lsb;
     stbtt_GetGlyphHMetrics(&fd->info, gi, &adv, &lsb);
-    return adv / fd->upem;
+    float em = adv / fd->upem;
+    if (gi == 0 && em <= 0.0f) return fd->is_icon ? 1.0f : 0.65f;
+    return em;
 }
 
 static float cui__kern_em(cui_ctx *ui, cui_font_data *fd, uint32_t a, uint32_t b, int ga, int gb) {
@@ -836,16 +869,49 @@ static cui_glyph *cui__glyph_get(cui_ctx *ui, cui_font font, int gi, float px_si
     int x0, y0, x1, y1;
     stbtt_GetGlyphBitmapBoxSubpixel(&fd->info, gi, scale, scale, shift, 0, &x0, &y0, &x1, &y1);
     int w = x1 - x0, hgt = y1 - y0;
+    bool synth_tofu = false;
+    if (gi == 0 && (w <= 0 || hgt <= 0)) {
+        /* Embedded fonts carry an empty .notdef outline: synthesize a pixel-snapped hollow box
+         * inside the glyph's existing advance so missing characters remain visible. */
+        float em_px = sq / 4.0f;
+        float adv_px = cui__advance_em(fd, 0, 0xFFFFu) * em_px;
+        float cap = fd->cap_height > 0.1f ? fd->cap_height : 0.72f;
+        hgt = (int)roundf(cap * em_px);
+        if (hgt < 4) hgt = 4;
+        int lim_w = (int)roundf(adv_px) - 2;
+        if (lim_w < 4) lim_w = 4;
+        w = (int)roundf(0.55f * em_px);
+        if (w > lim_w) w = lim_w;
+        if (w < 4) w = 4;
+        x0 = (int)roundf((adv_px - (float)w) * 0.5f);
+        if (x0 < 0) x0 = 0;
+        y0 = -hgt;
+        synth_tofu = true;
+    }
     if (w > CUI_ATLAS_MAX - 2 || hgt > CUI_ATLAS_MAX - 2) return NULL;   /* can never fit, so no atlas reset either */
     int ax = 0, ay = 0;
     if (w > 0 && hgt > 0) {
         if (!cui__atlas_pack(ui, w, hgt, &ax, &ay)) { ui->atlas_reset_pending = true; return NULL; }
         uint8_t *dst = ui->atlas + (size_t)ay * (size_t)ui->atlas_w + (size_t)ax;
-        stbtt_MakeGlyphBitmapSubpixel(&fd->info, dst, w, hgt, ui->atlas_w, scale, scale, shift, 0, gi);
-        if (!fd->is_icon) {
+        if (synth_tofu) {
+            int stroke = (int)roundf((sq / 4.0f) * 0.08f);
+            if (stroke < 1) stroke = 1;
+            if (stroke * 2 >= w || stroke * 2 >= hgt) stroke = 1;
             for (int y = 0; y < hgt; y++) {
                 uint8_t *row = dst + (size_t)y * (size_t)ui->atlas_w;
-                for (int x = 0; x < w; x++) row[x] = cui__gamma_lut[row[x]];
+                bool edge_y = y < stroke || y >= hgt - stroke;
+                for (int x = 0; x < w; x++) {
+                    bool edge_x = x < stroke || x >= w - stroke;
+                    row[x] = (edge_y || edge_x) ? 255 : 0;
+                }
+            }
+        } else {
+            stbtt_MakeGlyphBitmapSubpixel(&fd->info, dst, w, hgt, ui->atlas_w, scale, scale, shift, 0, gi);
+            if (!fd->is_icon) {
+                for (int y = 0; y < hgt; y++) {
+                    uint8_t *row = dst + (size_t)y * (size_t)ui->atlas_w;
+                    for (int x = 0; x < w; x++) row[x] = cui__gamma_lut[row[x]];
+                }
             }
         }
         if (!ui->atlas_dirty) { ui->dirty_x0 = ax; ui->dirty_y0 = ay; ui->dirty_x1 = ax + w; ui->dirty_y1 = ay + hgt; }
@@ -1071,11 +1137,17 @@ static cui_shaped_line *cui__shape_line(cui_ctx *ui, cui_font font, float size, 
                 float em = size / ui->fonts[gf].upem;
                 for (int k = 0; k < input_count; k++) {
                     cui_shape_glyph *g = &input[k];
+                    float gadv = g->advance * em;
+                    if (g->id == 0 && gadv <= 0.0f) {
+                        uint32_t gcp = 0;
+                        if (g->cluster >= 0 && g->cluster < plen) cui__utf8_decode(text + g->cluster, plen - g->cluster, &gcp);
+                        if (!cui__is_invisible_cp(gcp)) gadv = (ui->fonts[gf].is_icon ? 1.0f : 0.65f) * size;
+                    }
                     CUI__GROW(ui, glyphs, glyph_count, glyph_cap, 1);
                     glyphs[glyph_count++] = (shaped_glyph){ gf, g->id, g->cluster,
-                        span->width + g->x * em, g->y * em, span->width, g->advance * em,
+                        span->width + g->x * em, g->y * em, span->width, gadv,
                         levels[first - first_char] };
-                    span->width += g->advance * em;
+                    span->width += gadv;
                     span->count++;
                 }
                 cui__free(ui, input);
@@ -1114,9 +1186,14 @@ static float cui__shape_run(cui_ctx *ui, cui_font font, float size, const char *
         for (int j = 0; j < cached->count; j++) {
             cui_shaped_glyph *sg = &cached->glyphs[j];
             float gx = sg->x;
-            if (!sg->id || x + gx > max_x) continue;
+            if (x + gx > max_x) continue;
+            if (sg->start >= 0 && sg->start < len) {
+                uint32_t scp = 0;
+                cui__utf8_decode(text + sg->start, len - sg->start, &scp);
+                if (cui__is_invisible_cp(scp)) continue;
+            }
             float px = (x + gx) * scale, fl = floorf(px);
-            int subpx = CUI_MIN(2, (int)((px - fl) * 3));
+            int subpx = sg->id ? CUI_MIN(2, (int)((px - fl) * 3)) : 0;
             float gy = baseline - sg->y * scale;
             cui_color gc = color;
             if (ui->text_fx) {
@@ -1247,11 +1324,11 @@ static void cui__draw_run(cui_ctx *ui, cui_font font, float size, float x, float
     cui__iter_init(&it, ui, font, size, text, len, tabular);
     while (cui__iter_next(&it)) {
         if (it.gx + x > max_x) break;
-        if (it.cp == ' ' || it.cp == '\n' || it.cp == '\t' || !it.gi) continue;
+        if (cui__is_invisible_cp(it.cp)) continue;
         float gs_px = it.gsize * s;
         float pen = (x + it.gx + it.center_off) * s;
         float fl = floorf(pen);
-        int subpx = (int)((pen - fl) * 3.0f);
+        int subpx = it.gi ? (int)((pen - fl) * 3.0f) : 0;
         if (subpx > 2) subpx = 2;
         float gy = by_px;
         cui_font_data *gfd = &ui->fonts[it.gfont];
